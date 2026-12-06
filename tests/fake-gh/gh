@@ -22,6 +22,7 @@ fi
 case $path in
 */labels\?*) printf '[{"name":"upstream-rebase"},{"name":"security"}]\n' ;;
 */issues\?*) cat "$FAKE_GH/items.json" 2>/dev/null || printf '[]\n' ;;
+*/pulls\?*) cat "$FAKE_GH/pulls-open.json" 2>/dev/null || printf '[]\n' ;;
 */pulls/*) cat "$FAKE_GH/pull-${path##*/}.json" ;;
 *) echo "fake gh: no answer for $path" >&2; exit 2 ;;
 esac

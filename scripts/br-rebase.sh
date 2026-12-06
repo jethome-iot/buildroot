@@ -14,9 +14,10 @@
 #   source <tag>                print the source of the series for <tag>
 #   manifest <source>           print the manifest of a source
 #   rebase <tag>                replay the series onto <tag>
-#   pin <tag> [--draft <file>] [--push]
+#   pin <tag> [--draft <file>] [--expect <sha>] [--push]
 #                               tag the tip of <tag>-jethome as the next
-#                               <tag>-jethome-<N>
+#                               <tag>-jethome-<N>; --expect: the tip must be
+#                               <sha>
 #
 # Environment:
 #   BR_ORIGIN      fork remote (default: origin)
@@ -119,6 +120,7 @@ cmd_verify_tag() {
 	age=$(($(br_now) - tdate))
 	((age >= min * 86400)) || br_die "$tag: tagged $((age / 3600)) h ago, needs $min days"
 	home=$(br_keyring)
+	[[ -n $home && -d $home ]] || br_die "no keyring"
 	status=$(GNUPGHOME=$home git verify-tag --raw "refs/upstream-tags/$tag" 2>&1) || rc=$?
 	rm -rf "$home"
 	if reason=$(br_check_gpg_status "$BR_KEYS_DIR/fingerprints" <<<"$status") && ((rc == 0)); then
@@ -325,7 +327,7 @@ br_build_manifest() {
 }
 
 cmd_pin() {
-	local tag=$1 draft="" push=0 tip n name msg prev tmpdraft manifest
+	local tag=$1 draft="" push=0 expect="" tip n name msg prev tmpdraft manifest
 	shift
 	while (($#)); do
 		case $1 in
@@ -337,6 +339,10 @@ cmd_pin() {
 			push=1
 			shift
 			;;
+		--expect)
+			expect=$2
+			shift 2
+			;;
 		*) br_die "pin: unknown option $1" ;;
 		esac
 	done
@@ -345,6 +351,9 @@ cmd_pin() {
 	git fetch --quiet --no-tags "$BR_ORIGIN" "+refs/heads/$tag-jethome:refs/br/pin-tip" ||
 		br_die "no branch $tag-jethome in $BR_ORIGIN"
 	tip=$(git rev-parse refs/br/pin-tip)
+	if [[ -n $expect && $tip != "$expect" ]]; then
+		br_die "$tag-jethome is at $tip, expected $expect"
+	fi
 	tmpdraft=$(mktemp)
 	if [[ -n $draft ]]; then
 		cp "$draft" "$tmpdraft"
@@ -366,8 +375,9 @@ cmd_pin() {
 	msg=$(printf '%s\n\nUpstream: %s\nSeries:\n%s\n' "$name" "$tag" "$manifest")
 	git tag -a -m "$msg" "$name" "$tip"
 	br_log "$name -> $tip"
-	if ((push)); then
-		git push --quiet "$BR_ORIGIN" "refs/tags/$name"
+	if ((push)) && ! git push --quiet "$BR_ORIGIN" "refs/tags/$name"; then
+		git tag -d "$name" >/dev/null
+		br_die "$name: push failed, local tag removed"
 	fi
 	printf '%s\n' "$name"
 }

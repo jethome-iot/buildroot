@@ -90,7 +90,14 @@ t_eq "pin: manifest holds merged SHAs" "$("$BR" manifest 2026.02.1-jethome-1)" \
 	"applied $(git rev-parse "$merged~1")"$'\n'"applied $merged"
 t_eq "pin: pushed to origin" "$(git ls-remote origin refs/tags/2026.02.1-jethome-1 | wc -l | tr -d ' ')" "1"
 
-t_run "pin: second tag takes the next N" 0 "$BR" pin 2026.02.1
+t_run "pin: --expect another tip is fatal" 1 "$BR" pin 2026.02.1 --expect "$(git rev-parse "$merged~1")"
+printf '#!/bin/sh\nexit 1\n' >"$T_ROOT/origin.git/hooks/pre-receive"
+chmod +x "$T_ROOT/origin.git/hooks/pre-receive"
+t_run "pin: rejected push is fatal" 1 "$BR" pin 2026.02.1 --push
+t_eq "pin: no local tag after a rejected push" \
+	"$(git rev-parse --verify --quiet refs/tags/2026.02.1-jethome-2 || echo none)" "none"
+rm "$T_ROOT/origin.git/hooks/pre-receive"
+t_run "pin: second tag takes the next N" 0 "$BR" pin 2026.02.1 --expect "$merged"
 t_eq "pin: next N" "$(tail -n1 <<<"$T_OUT")" "2026.02.1-jethome-2"
 
 printf 'applied %s\n' "$T_J1" >"$T_ROOT/bad.draft"

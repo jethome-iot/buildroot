@@ -1,6 +1,9 @@
 # shellcheck shell=bash
 # Common helpers for the fork maintenance scripts. Source, do not execute.
 
+# A failure inside $(...) fails the assignment, so errexit stops the script.
+shopt -s inherit_errexit
+
 br_log() { printf '%s\n' "$*" >&2; }
 
 br_die() {

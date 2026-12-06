@@ -78,6 +78,17 @@ t_match "direct push: unaccepted-state issue" "$(cat "$FAKE_GH/log")" \
 	"title=upstream-rebase: 2026.02.1: непринятое состояние ветки"
 t_eq "direct push: no new pin tag" "$(origin tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "1"
 
+# --- an unlabelled open pull request from an interrupted run is reused ---------------
+
+jq 'map(select(.number != 105))' "$FAKE_GH/items.json" >"$FAKE_GH/items.new" && mv "$FAKE_GH/items.new" "$FAKE_GH/items.json"
+printf '[{"number": 205}]\n' >"$FAKE_GH/pulls-open.json"
+: >"$FAKE_GH/log"
+t_run "rerun after an interrupted labelling" 0 "$CHECK" 2026.02.3
+t_eq "no second pull request" "$(grep -c '^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
+t_match "labels applied to the existing pull request" "$(cat "$FAKE_GH/log")" \
+	$'POST repos/jethome-iot/buildroot/issues/205/labels\n  labels\\[\\]=upstream-rebase\n  labels\\[\\]=security'
+rm "$FAKE_GH/pulls-open.json"
+
 # --- empty series accepted through a completed issue ----------------------------------
 
 git -C "$BR_WORK" push -q origin "$(git -C "$T_ROOT/upstream" rev-parse '2026.02.2^{commit}'):refs/heads/2026.02.2-jethome" 2>/dev/null || true

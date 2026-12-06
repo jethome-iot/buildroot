@@ -92,6 +92,21 @@ setup_work() {
 	git fetch --quiet --no-tags upstream '+refs/tags/*:refs/upstream-all/*'
 	git fetch --quiet --no-tags --prune origin '+refs/heads/*-jethome:refs/remotes/origin/*-jethome'
 	"$BR" fetch-pins
+	load_remote_pins
+}
+
+# Pin tags published on origin, "<name> <commit>" per line. Only these
+# count as accepted: a local tag whose push failed does not.
+REMOTE_PINS=""
+load_remote_pins() {
+	REMOTE_PINS=$(git ls-remote --tags origin 'refs/tags/*-jethome-*' |
+		awk '{n = $2; sub("refs/tags/", "", n); if (n ~ /\^\{\}$/) {sub(/\^\{\}$/, "", n); peeled[n] = $1} else plain[n] = $1}
+			END {for (n in plain) print n, (n in peeled ? peeled[n] : plain[n])}')
+}
+
+remote_pins_of() {
+	local tag=$1
+	awk -v t="$tag" 'index($1, t "-jethome-") == 1 && substr($1, length(t) + 10) ~ /^[0-9]+$/' <<<"$REMOTE_PINS"
 }
 
 check_labels() {
@@ -112,13 +127,10 @@ open_issue() {
 	br_log "issue: $title"
 }
 
-# True if a pin tag of <tag> points at <commit>.
+# True if a pin tag of <tag> on origin points at <commit>.
 pinned() {
-	local tag=$1 commit=$2 name
-	while read -r name; do
-		[[ $(git rev-parse "$name^{commit}") == "$commit" ]] && return 0
-	done < <(git tag -l "$tag-jethome-*")
-	return 1
+	local tag=$1 commit=$2
+	remote_pins_of "$tag" | awk -v c="$commit" '$2 == c {f = 1} END {exit !f}'
 }
 
 reconcile_one() {
@@ -139,7 +151,7 @@ reconcile_one() {
 		if [[ -n $closed ]] && [[ $(jq -r .state_reason <<<"$closed") == completed ]] &&
 			jq -r .body <<<"$closed" | grep -qxF "$MARK_BEGIN"; then
 			jq -r .body <<<"$closed" | manifest_from_body >"$draft"
-			pin_tag "$tag" "$draft"
+			pin_tag "$tag" "$draft" "$tip"
 		fi
 		return 0
 	fi
@@ -150,7 +162,7 @@ reconcile_one() {
 		if [[ $msha == "$tip" ]]; then
 			git fetch --quiet --no-tags origin "+refs/pull/$num/head:refs/br/pr-$num"
 			jq -r .body <<<"$pr" | manifest_from_body >"$draft"
-			pin_tag "$tag" "$draft"
+			pin_tag "$tag" "$draft" "$tip"
 			return 0
 		fi
 	done < <(jq -c 'select(.pr)' <<<"$items")
@@ -160,8 +172,8 @@ reconcile_one() {
 }
 
 pin_tag() {
-	local tag=$1 draft=$2
-	local args=(pin "$tag" --draft "$draft")
+	local tag=$1 draft=$2 tip=$3
+	local args=(pin "$tag" --draft "$draft" --expect "$tip")
 	[[ $BR_DRY_RUN == 1 ]] || args+=(--push)
 	if ! "$BR" "${args[@]}"; then
 		open_issue "upstream-rebase: $tag: тег не поставлен" \
@@ -193,7 +205,7 @@ candidates() {
 		br_is_final_tag "$tag" || continue
 		if ((tdate < min_end)) && [[ $extra != *" $tag "* ]]; then continue; fi
 		((now - tdate >= age_days * 86400)) || continue
-		[[ -z $(git tag -l "$tag-jethome-*") ]] || continue
+		[[ -z $(remote_pins_of "$tag") ]] || continue
 		[[ -z $(items_for "$tag") ]] || continue
 		printf '%s\n' "$tag"
 	done < <(git for-each-ref --format='%(refname) %(creatordate:unix)' 'refs/upstream-all/*')
@@ -283,7 +295,9 @@ transfer() {
 		gh_write "repos/$GH_REPO/statuses/$head" -f state="$( ((crc == 0)) && echo success || echo failure)" \
 			-f context=check-package -f description="utils/check-package по файлам серии" >/dev/null
 		local pr
-		pr=$(gh_write "repos/$GH_REPO/pulls" -f title="upstream-rebase: $tag" -f head="rebase/$tag-jethome" \
+		# A rerun after an interrupted run reuses the open pull request.
+		pr=$(gh_read "repos/$GH_REPO/pulls?state=open&head=${GH_REPO%%/*}:rebase/$tag-jethome" | jq -r '.[0].number // empty')
+		[[ -n $pr ]] || pr=$(gh_write "repos/$GH_REPO/pulls" -f title="upstream-rebase: $tag" -f head="rebase/$tag-jethome" \
 			-f base="$tag-jethome" -f body="$(printf '%s\n- check-package: %s\n\n```\n%s\n```\n\nСлияние — rebase-merge; тег `%s-jethome-<N>` ставит следующий прогон.\n\n%s\n%s\n%s' \
 				"$body" "$( ((crc == 0)) && echo ok || echo ошибки)" "$check" "$tag" "$MARK_BEGIN" "$(cat "$out/manifest.draft")" "$MARK_END")" |
 			jq -r '.number // empty')
