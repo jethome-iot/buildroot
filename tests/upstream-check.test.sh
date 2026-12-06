@@ -21,7 +21,7 @@ origin() { git -C "$T_ROOT/origin.git" "$@"; }
 
 # --- first run: transfers ------------------------------------------------------------
 
-t_run "first run" 0 "$CHECK"
+t_run "first run" 0 env GH_TOKEN=secret-token "$CHECK"
 log=$(cat "$FAKE_GH/log")
 t_match "2026.02.1: pull request" "$log" $'POST repos/jethome-iot/buildroot/pulls\n  title=upstream-rebase: 2026.02.1\n  head=rebase/2026.02.1-jethome\n  base=2026.02.1-jethome'
 t_match "2026.02.1: check-package status" "$log" "POST repos/jethome-iot/buildroot/statuses/[0-9a-f]{40}"
@@ -34,6 +34,10 @@ t_eq "2026.02.1-jethome on the upstream tag" "$(origin rev-parse refs/heads/2026
 	"$(git -C "$T_ROOT/upstream" rev-parse '2026.02.1^{commit}')"
 t_eq "rebase branch carries two commits" \
 	"$(origin rev-list --count refs/heads/2026.02.1-jethome..refs/heads/rebase/2026.02.1-jethome)" "2"
+t_eq "check-package ran for the three good transfers only" "$(wc -l <"$T_ROOT/check-calls" | tr -d ' ')" "3"
+t_eq "check-package gets no GH_TOKEN" "$(grep -c '^GH_TOKEN=' "$T_ROOT/check-env" || true)" "0"
+t_match "check-package gets every changed file" "$(head -n1 "$T_ROOT/check-calls")" "package/a.mk package/b.mk"
+t_match "2026.02.3: check-package not run" "$log" "statuses/[0-9a-f]{40}"$'\n'"  state=failure"
 t_eq "2026.05: no branch on conflict" "$(origin rev-parse --verify --quiet refs/heads/2026.05-jethome || echo none)" "none"
 
 # --- second run: candidates with items are skipped ------------------------------------

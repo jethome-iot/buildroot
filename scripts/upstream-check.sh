@@ -155,6 +155,8 @@ reconcile_one() {
 		fi
 		return 0
 	fi
+	local prs
+	prs=$(jq -c 'select(.pr)' <<<"$items")
 	while read -r pr; do
 		[[ -n $pr ]] || continue
 		num=$(jq -r .number <<<"$pr")
@@ -165,7 +167,7 @@ reconcile_one() {
 			pin_tag "$tag" "$draft" "$tip"
 			return 0
 		fi
-	done < <(jq -c 'select(.pr)' <<<"$items")
+	done <<<"$prs"
 	open_issue "upstream-rebase: $tag: непринятое состояние ветки" \
 		"Вершина \`$tag-jethome\` (\`$tip\`) не помечена тегом \`$tag-jethome-<N>\` и не совпадает ни с upstream-тегом, ни с результатом слитого PR переноса. Если это ручная правка серии — принять её командой \`scripts/br-rebase.sh pin $tag\` (план 0001, §3 п. 2)." \
 		"$LABEL"
@@ -184,25 +186,29 @@ pin_tag() {
 }
 
 reconcile() {
-	local ref tag
+	local ref tag refs
+	refs=$(git for-each-ref --format='%(refname)' 'refs/remotes/origin/*-jethome')
 	while read -r ref; do
+		[[ -n $ref ]] || continue
 		tag=${ref#refs/remotes/origin/}
 		tag=${tag%-jethome}
 		br_is_final_tag "$tag" || continue
 		reconcile_one "$tag"
-	done < <(git for-each-ref --format='%(refname)' 'refs/remotes/origin/*-jethome')
+	done <<<"$refs"
 }
 
 # --- candidates (§4 step 2) ------------------------------------------------------
 
 candidates() {
-	local min_date min_end extra now age_days tag tdate
+	local min_date min_end extra now age_days tag tdate list
 	min_date=$(br_conf "$BR_CONF" min_tag_date) || br_die "no min_tag_date in $BR_CONF"
 	min_end=$(date -u -d "$min_date" +%s 2>/dev/null || date -u -j -f '%Y-%m-%d %H:%M:%S' "$min_date 00:00:00" +%s)
 	extra=" $(br_conf "$BR_CONF" extra_tags || true) "
 	age_days=$(br_conf "$BR_CONF" min_age_days || printf '7')
 	now=${BR_NOW:-$(date +%s)}
+	list=$(git for-each-ref --format='%(refname) %(creatordate:unix)' 'refs/upstream-all/*')
 	while read -r tag tdate; do
+		[[ -n $tag ]] || continue
 		tag=${tag#refs/upstream-all/}
 		br_is_final_tag "$tag" || continue
 		if ((tdate < min_end)) && [[ $extra != *" $tag "* ]]; then continue; fi
@@ -210,21 +216,27 @@ candidates() {
 		[[ -z $(remote_pins_of "$tag") ]] || continue
 		[[ -z $(items_for "$tag") ]] || continue
 		printf '%s\n' "$tag"
-	done < <(git for-each-ref --format='%(refname) %(creatordate:unix)' 'refs/upstream-all/*')
+	done <<<"$list"
 }
 
 # --- transfer (§4 steps 3–9) -----------------------------------------------------
 
+# Run upstream utils/check-package on every file the series changes; it
+# picks a checker by file name and skips the rest. Upstream code runs with
+# an empty environment: GH_TOKEN and the runner variables are not passed.
 check_package() {
-	local tag=$1 wt files out rc=0
+	local tag=$1 wt files=() out rc=0 changed f
 	wt=$(mktemp -d)
 	git worktree add --quiet --detach "$wt" "rebase/$tag-jethome"
-	mapfile -t files < <(git -C "$wt" diff --name-only "refs/upstream-tags/$tag^{commit}" HEAD -- package/ |
-		while read -r f; do [[ -e $wt/$f ]] && printf '%s\n' "$f"; done)
+	changed=$(git -C "$wt" diff --name-only "refs/upstream-tags/$tag^{commit}" HEAD)
+	while read -r f; do
+		[[ -n $f && -e $wt/$f ]] && files+=("$f")
+	done <<<"$changed"
 	if ((${#files[@]} == 0)); then
-		out="нет файлов package/"
+		out="нет изменённых файлов"
 	else
-		out=$(cd "$wt" && ./utils/check-package "${files[@]}" 2>&1) || rc=$?
+		out=$(cd "$wt" && env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$wt" LANG=C.UTF-8 \
+			./utils/check-package "${files[@]}" 2>&1) || rc=$?
 	fi
 	git worktree remove --force "$wt"
 	printf '%s\n' "$out"
@@ -286,7 +298,12 @@ transfer() {
 				"$body" "$MARK_BEGIN" "$(cat "$out/manifest.draft")" "$MARK_END")" "$labels"
 		;;
 	applied)
-		check=$(check_package "$tag") || crc=$?
+		if [[ $sig != good && $existing != yes ]]; then
+			check="не запускался: подпись нового тега не принята, код upstream не исполняется"
+			crc=1
+		else
+			check=$(check_package "$tag") || crc=$?
+		fi
 		if ! push_tag_branch "$tag"; then
 			open_issue "upstream-rebase: $tag: ветка уже есть" "\`$tag-jethome\` в origin стоит не на upstream-теге; перенос не сделан." "$labels"
 			return 0
@@ -321,18 +338,19 @@ transfer() {
 }
 
 main() {
-	local only=${1:-} tag
+	local only=${1:-} tag list
 	setup_work
 	check_labels
 	load_items
 	reconcile
 	load_items
+	list=$(candidates)
 	while read -r tag; do
 		[[ -n $tag ]] || continue
 		[[ -z $only || $tag == "$only" ]] || continue
 		br_log "candidate: $tag"
 		transfer "$tag"
-	done < <(candidates)
+	done <<<"$list"
 }
 
 main "$@"

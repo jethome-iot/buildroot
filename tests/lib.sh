@@ -33,12 +33,23 @@ t_match() {
 	if [[ $2 =~ $3 ]]; then t_ok "$1"; else t_fail "$1" "[$2] does not match /$3/"; fi
 }
 
-# t_run <name> <expected-status> <command...>: run, keep output in T_OUT.
+# t_run <name> <expected-status|!> <command...>: run, keep output in T_OUT.
+# "!" expects any non-zero status.
 t_run() {
 	local name=$1 want=$2 rc=0
 	shift 2
 	T_OUT=$("$@" 2>&1) || rc=$?
-	if ((rc == want)); then t_ok "$name"; else t_fail "$name" "exit $rc, want $want: $T_OUT"; fi
+	local pass=0
+	if [[ $want == '!' ]]; then
+		((rc != 0)) && pass=1
+	else
+		((rc == want)) && pass=1
+	fi
+	if ((pass)); then
+		t_ok "$name"
+	else
+		t_fail "$name" "exit $rc, want $want: $T_OUT"
+	fi
 }
 
 t_done() {
@@ -105,6 +116,11 @@ t_fixture() {
 	mkdir "$up/package"
 	t_write "$up" package/a.mk "A_VERSION = 1"
 	t_write "$up" package/b.mk "B_VERSION = 1"
+	# Stand-in for upstream utils/check-package: records each call and its
+	# environment.
+	mkdir "$up/utils"
+	printf '#!/bin/sh\necho "$*" >>"%s/check-calls"\nenv >"%s/check-env"\n' "$T_ROOT" "$T_ROOT" >"$up/utils/check-package"
+	chmod +x "$up/utils/check-package"
 	git -C "$up" add -A
 	t_commit "$up" "Initial" $t
 	t_tag "$up" 2026.02 "$T_KEY1" $((t + 100))

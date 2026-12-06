@@ -149,4 +149,7 @@ t_eq "pin: upstream entry before the applied one" "$("$BR" manifest "$(tail -n1 
 	"upstream applied "
 t_eq "source ignores an unpublished pin tag" "$("$BR" source 2026.02.3)" "pin $sup"
 
+t_run "source: unreachable origin is fatal, not bootstrap" '!' env BR_ORIGIN="$T_ROOT/missing.git" "$BR" source 2026.02.3
+t_run "rebase: superseded tag fetch failure is fatal" '!' env BR_UPSTREAM="$T_ROOT/missing" "$BR" rebase 2026.02.2
+
 t_done

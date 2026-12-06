@@ -142,12 +142,13 @@ cmd_verify_tag() {
 # Fetch every <tag>-jethome-<N> tag of origin; an existing local tag with the
 # same name and another object makes the fetch fail.
 cmd_fetch_pins() {
-	local refs=() name
+	local refs=() name list
+	list=$(git ls-remote --tags "$BR_ORIGIN")
 	while read -r _ name; do
 		name=${name#refs/tags/}
 		[[ $name == *'^{}' ]] && continue
 		[[ $name =~ $PIN_RE ]] && refs+=("refs/tags/$name:refs/tags/$name")
-	done < <(git ls-remote --tags "$BR_ORIGIN")
+	done <<<"$list"
 	((${#refs[@]})) || return 0
 	git fetch --quiet --no-tags "$BR_ORIGIN" "${refs[@]}"
 }
@@ -156,31 +157,34 @@ cmd_fetch_pins() {
 # same on origin. A local tag that was never published (a dry run, a failed
 # push) is not an accepted state.
 br_pins() {
-	local name oid
+	local name oid list local_tags
 	declare -A remote=()
+	list=$(git ls-remote --tags "$BR_ORIGIN" 'refs/tags/*-jethome-*')
 	while read -r oid name; do
 		name=${name#refs/tags/}
-		[[ $name == *'^{}' ]] && continue
+		[[ -n $name && $name != *'^{}' ]] || continue
 		remote[$name]=$oid
-	done < <(git ls-remote --tags "$BR_ORIGIN" 'refs/tags/*-jethome-*')
+	done <<<"$list"
+	local_tags=$(git tag -l '*-jethome-*')
 	while read -r name; do
 		[[ $name =~ $PIN_RE ]] || continue
 		[[ ${remote[$name]:-} == "$(git rev-parse "refs/tags/$name")" ]] || continue
 		printf '%s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" "$name"
-	done < <(git tag -l '*-jethome-*')
+	done <<<"$local_tags"
 }
 
 # Print the source of the series for target <tag>: "pin <name>" or
 # "bootstrap". Same line, not newer than the target, first; else the newest
 # accepted state of any line.
 cmd_source() {
-	local target=$1 line best="" bestkey=-1 any="" anykey=-1 t n name k
+	local target=$1 line best="" bestkey=-1 any="" anykey=-1 t n name k pins
 	line=$(br_line "$target")
 	declare -A maxn=()
+	pins=$(br_pins)
 	while read -r t n name; do
-		[[ $t == "$target" ]] && continue
+		[[ -n $t && $t != "$target" ]] || continue
 		if [[ -z ${maxn[$t]:-} ]] || ((n > ${maxn[$t]})); then maxn[$t]=$n; fi
-	done < <(br_pins)
+	done <<<"$pins"
 	for t in "${!maxn[@]}"; do
 		k=$(br_vkey "$t")
 		if [[ $(br_line "$t") == "$line" ]] && br_ver_le "$t" "$target" && ((k > bestkey)); then
@@ -224,7 +228,8 @@ br_patch_id() { git show "$1" | git patch-id --stable | awk '{print $1}'; }
 # of <tag> (the YYYY.MM chain is linked by ancestry).
 br_superseded_for() {
 	local stag=$1 target=$2
-	git fetch --quiet --no-tags "$BR_UPSTREAM" "+refs/tags/$stag:refs/upstream-tags/$stag" || return 1
+	git fetch --quiet --no-tags "$BR_UPSTREAM" "+refs/tags/$stag:refs/upstream-tags/$stag" ||
+		br_die "superseded $stag: cannot fetch the tag from $BR_UPSTREAM"
 	git merge-base --is-ancestor "refs/upstream-tags/$stag^{commit}" "refs/upstream-tags/$target^{commit}"
 }
 
@@ -265,7 +270,7 @@ cmd_rebase() {
 			status=conflict
 			break
 		fi
-	done < <(awk '{print $1, $2, $3}' "$out/manifest.source")
+	done <"$out/manifest.source"
 	tip=$(git -C "$wt" rev-parse HEAD)
 	git worktree remove --force "$wt"
 	if [[ $status == applied ]] && [[ $tip == "$(git rev-parse "refs/upstream-tags/$tag^{commit}")" ]]; then
@@ -283,17 +288,16 @@ cmd_rebase() {
 
 # Next free N for <tag>: above every local and origin pin tag of <tag>.
 br_next_n() {
-	local tag=$1 n max=0 name
+	local tag=$1 n max=0 name names
+	names=$(git tag -l "$tag-jethome-*")
+	names+=$'\n'$(git ls-remote --tags "$BR_ORIGIN" "refs/tags/$tag-jethome-*" |
+		awk '{sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2}')
 	while read -r name; do
 		[[ $name =~ $PIN_RE ]] || continue
 		[[ ${BASH_REMATCH[1]} == "$tag" ]] || continue
 		n=${BASH_REMATCH[3]}
 		((n > max)) && max=$n
-	done < <({
-		git tag -l "$tag-jethome-*"
-		git ls-remote --tags "$BR_ORIGIN" "refs/tags/$tag-jethome-*" 2>/dev/null |
-			awk '{sub("refs/tags/", "", $2); print $2}'
-	} | sed 's/\^{}$//')
+	done <<<"$names"
 	printf '%s\n' $((max + 1))
 }
 
@@ -309,7 +313,9 @@ br_build_manifest() {
 		dsubj[$sha]=$(git log -1 --format=%s "$sha")
 	done <"$draft"
 	base=$(git rev-parse "refs/upstream-tags/$tag^{commit}")
-	mapfile -t commits < <(git rev-list --reverse --no-merges "$base..$tip")
+	local revs
+	revs=$(git rev-list --reverse --no-merges "$base..$tip")
+	[[ -z $revs ]] || mapfile -t commits <<<"$revs"
 	# Match each branch commit to a draft entry: same SHA, explicit
 	# "applied <new> <old>" (new is the commit), patch-id, then subject.
 	declare -A taken=()
