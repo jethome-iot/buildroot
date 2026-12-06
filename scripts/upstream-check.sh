@@ -173,9 +173,11 @@ reconcile_one() {
 
 pin_tag() {
 	local tag=$1 draft=$2 tip=$3
-	local args=(pin "$tag" --draft "$draft" --expect "$tip")
-	[[ $BR_DRY_RUN == 1 ]] || args+=(--push)
-	if ! "$BR" "${args[@]}"; then
+	if [[ $BR_DRY_RUN == 1 ]]; then
+		printf 'dry-run: br-rebase.sh pin %s --expect %s --push\n' "$tag" "$tip" >&2
+		return 0
+	fi
+	if ! "$BR" pin "$tag" --draft "$draft" --expect "$tip" --push; then
 		open_issue "upstream-rebase: $tag: тег не поставлен" \
 			"\`scripts/br-rebase.sh pin $tag\` не построил манифест по коммитам ветки \`$tag-jethome\`; вывод — в журнале прогона." "$LABEL"
 	fi
@@ -294,13 +296,18 @@ transfer() {
 		git_push --force-with-lease="refs/heads/rebase/$tag-jethome:$old" origin "$head:refs/heads/rebase/$tag-jethome"
 		gh_write "repos/$GH_REPO/statuses/$head" -f state="$( ((crc == 0)) && echo success || echo failure)" \
 			-f context=check-package -f description="utils/check-package по файлам серии" >/dev/null
-		local pr
-		# A rerun after an interrupted run reuses the open pull request.
+		local pr prbody
+		prbody=$(printf '%s\n- check-package: %s\n\n```\n%s\n```\n\nСлияние — rebase-merge; тег `%s-jethome-<N>` ставит следующий прогон.\n\n%s\n%s\n%s' \
+			"$body" "$( ((crc == 0)) && echo ok || echo ошибки)" "$check" "$tag" "$MARK_BEGIN" "$(cat "$out/manifest.draft")" "$MARK_END")
+		# A rerun after an interrupted run reuses the open pull request and
+		# replaces its body: the branch was rebuilt, maybe from a newer source.
 		pr=$(gh_read "repos/$GH_REPO/pulls?state=open&head=${GH_REPO%%/*}:rebase/$tag-jethome" | jq -r '.[0].number // empty')
-		[[ -n $pr ]] || pr=$(gh_write "repos/$GH_REPO/pulls" -f title="upstream-rebase: $tag" -f head="rebase/$tag-jethome" \
-			-f base="$tag-jethome" -f body="$(printf '%s\n- check-package: %s\n\n```\n%s\n```\n\nСлияние — rebase-merge; тег `%s-jethome-<N>` ставит следующий прогон.\n\n%s\n%s\n%s' \
-				"$body" "$( ((crc == 0)) && echo ok || echo ошибки)" "$check" "$tag" "$MARK_BEGIN" "$(cat "$out/manifest.draft")" "$MARK_END")" |
-			jq -r '.number // empty')
+		if [[ -n $pr ]]; then
+			gh_write "repos/$GH_REPO/pulls/$pr" -X PATCH -f title="upstream-rebase: $tag" -f body="$prbody" >/dev/null
+		else
+			pr=$(gh_write "repos/$GH_REPO/pulls" -f title="upstream-rebase: $tag" -f head="rebase/$tag-jethome" \
+				-f base="$tag-jethome" -f body="$prbody" | jq -r '.number // empty')
+		fi
 		if [[ -n $pr ]]; then
 			local la=() l
 			IFS=, read -r -a ls <<<"$labels"

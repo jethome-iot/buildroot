@@ -9,12 +9,18 @@ path=$1
 shift
 if (($#)); then
 	n=$(($(wc -l <"$FAKE_GH/log" 2>/dev/null || echo 0) + 101))
+	method=POST
+	fields=()
+	while (($#)); do
+		case $1 in
+		-X) method=$2 ;;
+		-f) fields+=("${2%%$'\n'*}") ;;
+		esac
+		shift 2
+	done
 	{
-		printf 'POST %s\n' "$path"
-		while (($#)); do
-			[[ $1 == -f ]] && printf '  %s\n' "${2%%$'\n'*}"
-			shift 2
-		done
+		printf '%s %s\n' "$method" "$path"
+		for f in "${fields[@]}"; do printf '  %s\n' "$f"; done
 	} >>"$FAKE_GH/log"
 	printf '{"number": %d}\n' "$n"
 	exit 0

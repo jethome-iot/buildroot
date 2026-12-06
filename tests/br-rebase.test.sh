@@ -128,7 +128,7 @@ t_eq "source: other line takes the newest state" "$("$BR" source 2026.05)" "pin 
 git push -q --force-with-lease="refs/heads/2026.02.1-jethome:$merged" origin "$merged~1:refs/heads/2026.02.1-jethome"
 draft="$T_ROOT/superseded.draft"
 printf 'applied %s\nsuperseded 2026.05 %s\n' "$(git rev-parse "$merged~1")" "$merged" >"$draft"
-t_run "pin: superseded entry is carried over" 0 "$BR" pin 2026.02.1 --draft "$draft"
+t_run "pin: superseded entry is carried over" 0 "$BR" pin 2026.02.1 --draft "$draft" --push
 sup=$(tail -n1 <<<"$T_OUT")
 t_eq "pin: superseded manifest" "$("$BR" manifest "$sup")" \
 	"applied $(git rev-parse "$merged~1")"$'\n'"superseded 2026.05 $merged"
@@ -141,5 +141,12 @@ t_eq "rebase 2026.05: J2 stays superseded" "$(awk '$1 == "superseded" {print $2,
 t_run "rebase 2026.02.2 replays the superseded patch" 0 "$BR" rebase 2026.02.2
 t_eq "rebase 2026.02.2: J1 upstream, J2 applied" "$(awk '{print $1}' br-out/2026.02.2/manifest.draft | tr '\n' ' ')" \
 	"upstream applied "
+
+# Manifest order follows the draft: upstream J1 stays before applied J2.
+git push -q origin "$(git rev-parse rebase/2026.02.2-jethome):refs/heads/2026.02.2-jethome"
+t_run "pin keeps the draft order" 0 "$BR" pin 2026.02.2 --draft br-out/2026.02.2/manifest.draft
+t_eq "pin: upstream entry before the applied one" "$("$BR" manifest "$(tail -n1 <<<"$T_OUT")" | awk '{print $1}' | tr '\n' ' ')" \
+	"upstream applied "
+t_eq "source ignores an unpublished pin tag" "$("$BR" source 2026.02.3)" "pin $sup"
 
 t_done

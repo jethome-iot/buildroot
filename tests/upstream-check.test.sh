@@ -65,6 +65,11 @@ git -C "$BR_WORK" push -q origin "$merged:refs/heads/2026.02.1-jethome" \
 printf '{"merged": true, "merge_commit_sha": "%s"}\n' "$merged" >"$FAKE_GH/pull-101.json"
 : >"$FAKE_GH/log"
 
+t_run "dry run" 0 env BR_DRY_RUN=1 "$CHECK"
+t_eq "dry run: no pin tag on origin" "$(origin tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "0"
+t_eq "dry run: no local pin tag" "$(git -C "$BR_WORK" tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "0"
+t_eq "dry run: no GitHub writes" "$(wc -l <"$FAKE_GH/log" | tr -d ' ')" "0"
+
 t_run "second run pins the merged pull request" 0 "$CHECK"
 t_eq "pin tag pushed" "$(origin rev-parse '2026.02.1-jethome-1^{commit}')" "$merged"
 t_eq "no new transfers" "$(grep -c '^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
@@ -85,6 +90,8 @@ printf '[{"number": 205}]\n' >"$FAKE_GH/pulls-open.json"
 : >"$FAKE_GH/log"
 t_run "rerun after an interrupted labelling" 0 "$CHECK" 2026.02.3
 t_eq "no second pull request" "$(grep -c '^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
+t_match "existing pull request body replaced" "$(cat "$FAKE_GH/log")" \
+	$'PATCH repos/jethome-iot/buildroot/pulls/205\n  title=upstream-rebase: 2026.02.3\n  body=Перенос серии'
 t_match "labels applied to the existing pull request" "$(cat "$FAKE_GH/log")" \
 	$'POST repos/jethome-iot/buildroot/issues/205/labels\n  labels\\[\\]=upstream-rebase\n  labels\\[\\]=security'
 rm "$FAKE_GH/pulls-open.json"

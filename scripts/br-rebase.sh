@@ -152,11 +152,21 @@ cmd_fetch_pins() {
 	git fetch --quiet --no-tags "$BR_ORIGIN" "${refs[@]}"
 }
 
-# Print local pin tags as "<tag> <N> <name>".
+# Print pin tags as "<tag> <N> <name>": local tags whose object is the
+# same on origin. A local tag that was never published (a dry run, a failed
+# push) is not an accepted state.
 br_pins() {
-	local name
+	local name oid
+	declare -A remote=()
+	while read -r oid name; do
+		name=${name#refs/tags/}
+		[[ $name == *'^{}' ]] && continue
+		remote[$name]=$oid
+	done < <(git ls-remote --tags "$BR_ORIGIN" 'refs/tags/*-jethome-*')
 	while read -r name; do
-		[[ $name =~ $PIN_RE ]] && printf '%s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" "$name"
+		[[ $name =~ $PIN_RE ]] || continue
+		[[ ${remote[$name]:-} == "$(git rev-parse "refs/tags/$name")" ]] || continue
+		printf '%s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" "$name"
 	done < <(git tag -l '*-jethome-*')
 }
 
@@ -289,41 +299,65 @@ br_next_n() {
 
 # Build the manifest of <tag>..<tip> against a draft and print it.
 br_build_manifest() {
-	local tag=$1 tip=$2 draft=$3 c d old pid found
-	declare -A dpid=() dsubj=() used=() explicit=()
-	local dapplied=()
+	local tag=$1 tip=$2 draft=$3 c d pid subj kind sha old base i
+	declare -A dpid=() dsubj=() match=() emitted=()
+	local dapplied=() commits=()
 	while read -r kind sha old; do
 		[[ $kind == applied ]] || continue
 		dapplied+=("$sha")
-		[[ -n $old ]] && explicit[$sha]=$old
 		dpid[$sha]=$(br_patch_id "$sha")
 		dsubj[$sha]=$(git log -1 --format=%s "$sha")
 	done <"$draft"
-	local base
 	base=$(git rev-parse "refs/upstream-tags/$tag^{commit}")
-	while read -r c; do
-		found=""
-		if [[ -n ${explicit[$c]:-} ]] || [[ " ${dapplied[*]} " == *" $c "* ]]; then
-			found=$c
-		else
-			pid=$(br_patch_id "$c")
-			for d in "${dapplied[@]}"; do
-				[[ -z ${used[$d]:-} && ${dpid[$d]} == "$pid" ]] && found=$d && break
-			done
-			if [[ -z $found ]]; then
-				for d in "${dapplied[@]}"; do
-					[[ -z ${used[$d]:-} && ${dsubj[$d]} == "$(git log -1 --format=%s "$c")" ]] && found=$d && break
-				done
-			fi
+	mapfile -t commits < <(git rev-list --reverse --no-merges "$base..$tip")
+	# Match each branch commit to a draft entry: same SHA, explicit
+	# "applied <new> <old>" (new is the commit), patch-id, then subject.
+	declare -A taken=()
+	for c in "${commits[@]}"; do
+		if [[ -n ${dpid[$c]:-} && -z ${taken[$c]:-} ]]; then
+			match[$c]=$c
+			taken[$c]=1
+			continue
 		fi
-		[[ -n $found ]] && used[$found]=1
-		printf 'applied %s\n' "$c"
-	done < <(git rev-list --reverse --no-merges "$base..$tip")
-	for d in "${dapplied[@]}"; do
-		[[ -n ${used[$d]:-} ]] && continue
-		br_die "draft entry applied $d has no commit in $tag..$tip"
+		pid=$(br_patch_id "$c")
+		subj=$(git log -1 --format=%s "$c")
+		for d in "${dapplied[@]}"; do
+			[[ -z ${taken[$d]:-} && ${dpid[$d]} == "$pid" ]] && match[$c]=$d && taken[$d]=1 && break
+		done
+		[[ -n ${match[$c]:-} ]] && continue
+		for d in "${dapplied[@]}"; do
+			[[ -z ${taken[$d]:-} && ${dsubj[$d]} == "$subj" ]] && match[$c]=$d && taken[$d]=1 && break
+		done
 	done
-	grep -E '^(upstream|superseded) ' "$draft" || true
+	for d in "${dapplied[@]}"; do
+		[[ -n ${taken[$d]:-} ]] || br_die "draft entry applied $d has no commit in $tag..$tip"
+	done
+	declare -A commit_of=()
+	for c in "${commits[@]}"; do
+		[[ -n ${match[$c]:-} ]] && commit_of[${match[$c]}]=$c
+	done
+	# Keep the draft order: upstream and superseded entries stay in place;
+	# reaching an applied entry emits the branch commits up to its match, so
+	# applied commits keep branch order and new patches keep their position.
+	i=0
+	while read -r kind sha old; do
+		case $kind in
+		applied)
+			c=${commit_of[$sha]}
+			while ((i < ${#commits[@]})); do
+				[[ -n ${emitted[${commits[i]}]:-} ]] || printf 'applied %s\n' "${commits[i]}"
+				emitted[${commits[i]}]=1
+				[[ ${commits[i]} == "$c" ]] && { i=$((i + 1)); break; }
+				i=$((i + 1))
+			done
+			;;
+		upstream) printf 'upstream %s\n' "$sha" ;;
+		superseded) printf 'superseded %s %s\n' "$sha" "$old" ;;
+		esac
+	done <"$draft"
+	for ((; i < ${#commits[@]}; i++)); do
+		[[ -n ${emitted[${commits[i]}]:-} ]] || printf 'applied %s\n' "${commits[i]}"
+	done
 }
 
 cmd_pin() {
