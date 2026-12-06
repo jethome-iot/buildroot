@@ -192,14 +192,18 @@ Workflow `.github/workflows/upstream-check.yml` на ветке `jethome`:
      только `repo-lockdown.yml` с условием `github.repository == 'buildroot/buildroot'`).
   5. Непустая серия → push `<тег>-jethome` (на тег; уже есть на теге — оставляется, есть на
      другом коммите — issue вместо переноса) и `rebase/<тег>-jethome` (ветка бота,
-     `--force-with-lease`), затем статус коммита, затем PR из второй в первую с описанием: тег,
-     дата, источник серии, перенесённые и отброшенные коммиты, итог проверок, ссылка на
-     `CHANGES` upstream. Слияние — rebase-merge, история ветки остаётся линейной.
-  6. Пустая серия → push `<тег>-jethome` (на тег) и issue `upstream-rebase: <тег>` со списком
-     отброшенных коммитов и их аналогов в upstream; закрытие issue как выполненной — принятие.
-  7. Конфликт → issue `upstream-rebase: <тег>`: коммит, файлы, вывод `git`, команда для локального
-     повтора. Ветка `<тег>-jethome` не создаётся.
+     `--force-with-lease`), затем статус коммита, затем PR из второй в первую с меткой
+     `upstream-rebase` и описанием: тег, дата, источник серии, перенесённые и отброшенные коммиты,
+     итог проверок, ссылка на `CHANGES` upstream. Слияние — rebase-merge, история ветки остаётся линейной.
+  6. Пустая серия → push `<тег>-jethome` (на тег) и issue `upstream-rebase: <тег>` с меткой
+     `upstream-rebase` и списком отброшенных коммитов и их аналогов в upstream; закрытие issue
+     как выполненной — принятие.
+  7. Конфликт → issue `upstream-rebase: <тег>` с меткой `upstream-rebase`: коммит, файлы, вывод
+     `git`, команда для локального повтора. Ветка `<тег>-jethome` не создаётся.
   8. Ошибка подписи или проверки → issue с метками `upstream-rebase` и `security`, без веток.
+  9. Каждый PR и каждая issue бота несут метку `upstream-rebase` и тег в заголовке: по ним шаг 2
+     и сверка находят начатые переносы. Метки `upstream-rebase` и `security` заводятся в
+     репозитории до первого прогона (п. 2 раздела 5).
 - Сверка тегов `<тег>-jethome-<N>` — в каждом прогоне, до поиска кандидатов (обработчика слияния
   PR нет, см. п. 4). Для каждой ветки `<тег>-jethome`, вершина которой не помечена тегом
   `<тег>-jethome-<N>`, тег `N+1` ставится `br-rebase.sh pin`, если для `<тег>` нет открытых PR и
@@ -241,7 +245,8 @@ Workflow `.github/workflows/upstream-check.yml` на ветке `jethome`:
    CI, Copilot), `CHANGELOG.md`, `DEVHISTORY.md`.
 2. PR `feature/upstream-check`: `scripts/br-rebase.sh` с тестами на локальном репозитории-фикстуре
    (чистый перенос, пустой коммит, конфликт, тег моложе 7 дней, плохая подпись),
-   `tracking.conf`, `keys/`, `ci.yml`, `upstream-check.yml`.
+   `tracking.conf`, `keys/`, `ci.yml`, `upstream-check.yml`; метки `upstream-rebase` и `security`
+   в репозитории.
 3. Первый прогон вручную (`workflow_dispatch`) на `2026.02.3` (решение 6.1); слияние PR →
    сообщение сессии tst-firmware-linux с тегом `2026.02.3-jethome-1` и его коммитом; то же — для
    JHOS.
