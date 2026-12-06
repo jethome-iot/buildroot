@@ -144,7 +144,7 @@ reconcile_one() {
 	base=$(git rev-parse "refs/upstream-tags/$tag^{commit}")
 	draft=$(mktemp)
 	if [[ $tip == "$base" ]]; then
-		closed=$(jq -c 'select(.pr | not) | select(.title == "upstream-rebase: '"$tag"'")' <<<"$items" | tail -n1)
+		closed=$(jq -sc --arg t "upstream-rebase: $tag" 'map(select((.pr | not) and .title == $t)) | max_by(.number) // empty' <<<"$items")
 		if [[ -z $items ]]; then
 			return 0 # unfinished bot transfer: candidate discovery redoes it
 		fi
@@ -243,15 +243,29 @@ check_package() {
 	return "$rc"
 }
 
+# Create <tag>-jethome on origin at the upstream tag. Opens an issue and
+# fails if the branch is elsewhere or the push is rejected.
 push_tag_branch() {
-	local tag=$1 base remote
+	local tag=$1 labels=$2 base remote
 	base=$(git rev-parse "refs/upstream-tags/$tag^{commit}")
 	remote=$(git rev-parse --verify --quiet "refs/remotes/origin/$tag-jethome" || true)
-	if [[ -z $remote ]]; then
-		git_push origin "$base:refs/heads/$tag-jethome"
-	elif [[ $remote != "$base" ]]; then
+	if [[ -n $remote && $remote != "$base" ]]; then
+		open_issue "upstream-rebase: $tag: ветка уже есть" \
+			"\`$tag-jethome\` в origin стоит на \`$remote\`, не на upstream-теге; перенос не сделан." "$labels"
 		return 1
 	fi
+	if [[ -z $remote ]] && ! git_push origin "$base:refs/heads/$tag-jethome"; then
+		push_failed "$tag" "$tag-jethome" "$labels"
+		return 1
+	fi
+}
+
+# A rejected push (for example upstream changed .github/workflows/, which
+# GITHUB_TOKEN may not write) becomes an issue; the run goes on.
+push_failed() {
+	local tag=$1 branch=$2 labels=$3
+	open_issue "upstream-rebase: $tag: push не прошёл" \
+		"Push ветки \`$branch\` отклонён; вывод — в журнале прогона. Если upstream менял \`.github/workflows/\`, push делается вручную или токеном GitHub App с правом \`workflows\` (план 0001, §4)." "$labels"
 }
 
 transfer() {
@@ -289,10 +303,7 @@ transfer() {
 				"$body" "$tag" "$(cat "$out/conflict")" "$tag" "$tag")" "$labels"
 		;;
 	empty)
-		if ! push_tag_branch "$tag"; then
-			open_issue "upstream-rebase: $tag: ветка уже есть" "\`$tag-jethome\` в origin стоит не на upstream-теге; перенос не сделан." "$labels"
-			return 0
-		fi
+		push_tag_branch "$tag" "$labels" || return 0
 		open_issue "upstream-rebase: $tag" \
 			"$(printf '%s\nСерия пуста: все коммиты JetHome уже в upstream. Закрыть issue как выполненную — принять пустую серию.\n\n%s\n%s\n%s' \
 				"$body" "$MARK_BEGIN" "$(cat "$out/manifest.draft")" "$MARK_END")" "$labels"
@@ -304,13 +315,13 @@ transfer() {
 		else
 			check=$(check_package "$tag") || crc=$?
 		fi
-		if ! push_tag_branch "$tag"; then
-			open_issue "upstream-rebase: $tag: ветка уже есть" "\`$tag-jethome\` в origin стоит не на upstream-теге; перенос не сделан." "$labels"
-			return 0
-		fi
+		push_tag_branch "$tag" "$labels" || return 0
 		head=$(git rev-parse "rebase/$tag-jethome")
 		old=$(git ls-remote origin "refs/heads/rebase/$tag-jethome" | awk '{print $1}')
-		git_push --force-with-lease="refs/heads/rebase/$tag-jethome:$old" origin "$head:refs/heads/rebase/$tag-jethome"
+		if ! git_push --force-with-lease="refs/heads/rebase/$tag-jethome:$old" origin "$head:refs/heads/rebase/$tag-jethome"; then
+			push_failed "$tag" "rebase/$tag-jethome" "$labels"
+			return 0
+		fi
 		gh_write "repos/$GH_REPO/statuses/$head" -f state="$( ((crc == 0)) && echo success || echo failure)" \
 			-f context=check-package -f description="utils/check-package по файлам серии" >/dev/null
 		local pr prbody

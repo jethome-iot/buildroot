@@ -149,6 +149,11 @@ t_eq "pin: upstream entry before the applied one" "$("$BR" manifest "$(tail -n1 
 	"upstream applied "
 t_eq "source ignores an unpublished pin tag" "$("$BR" source 2026.02.3)" "pin $sup"
 
+git update-ref refs/heads/2026.02.1-jethome "$merged"
+t_run "rebase: a local branch holding work is not overwritten" 1 "$BR" rebase 2026.02.1
+t_eq "rebase: local branch kept" "$(git rev-parse refs/heads/2026.02.1-jethome)" "$merged"
+git update-ref refs/heads/2026.02.1-jethome 'refs/upstream-tags/2026.02.1^{commit}'
+
 t_run "source: unreachable origin is fatal, not bootstrap" '!' env BR_ORIGIN="$T_ROOT/missing.git" "$BR" source 2026.02.3
 t_run "rebase: superseded tag fetch failure is fatal" '!' env BR_UPSTREAM="$T_ROOT/missing" "$BR" rebase 2026.02.2
 

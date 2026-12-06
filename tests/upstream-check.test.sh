@@ -104,11 +104,33 @@ rm "$FAKE_GH/pulls-open.json"
 
 git -C "$BR_WORK" push -q origin "$(git -C "$T_ROOT/upstream" rev-parse '2026.02.2^{commit}'):refs/heads/2026.02.2-jethome" 2>/dev/null || true
 jq --arg body "$(printf 'x\n<!-- br-manifest\nupstream %s\n-->\n' "$T_J1")" \
-	'map(if .number == 104 then .state = "closed" | .state_reason = "completed" | .pull_request = null | .body = $body else . end)' \
+	'map(if .number == 104 then .state = "closed" | .state_reason = "completed" | .pull_request = null | .body = $body else . end)
+	 + [{number: 90, title: "upstream-rebase: 2026.02.2", state: "closed", state_reason: "not_planned", pull_request: null, body: ""}]' \
 	"$FAKE_GH/items.json" >"$FAKE_GH/items.new" && mv "$FAKE_GH/items.new" "$FAKE_GH/items.json"
 : >"$FAKE_GH/log"
 t_run "fourth run accepts the empty series" 0 "$CHECK"
 t_eq "empty series pinned on the upstream tag" "$(origin rev-parse '2026.02.2-jethome-1^{commit}')" \
 	"$(git -C "$T_ROOT/upstream" rev-parse '2026.02.2^{commit}')"
+
+# --- a rejected push becomes an issue -------------------------------------------------
+
+up="$T_ROOT/upstream"
+git -C "$up" switch -q 2026.02.x
+t_write "$up" README "fix 5"
+t_commit "$up" "Fix five" $((T_EPOCH + 1100)) -a
+t_tag "$up" 2026.02.5 "$T_KEY1" $((T_EPOCH + 1200))
+cat >"$T_ROOT/origin.git/hooks/pre-receive" <<'HOOK'
+#!/bin/sh
+while read -r old new ref; do
+	[ "$ref" = refs/heads/2026.02.5-jethome ] && exit 1
+done
+exit 0
+HOOK
+chmod +x "$T_ROOT/origin.git/hooks/pre-receive"
+: >"$FAKE_GH/log"
+t_run "rejected push does not stop the run" 0 "$CHECK" 2026.02.5
+t_match "rejected push: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.5: push не прошёл"
+t_eq "rejected push: no transfer issue or pull request" "$(grep -c -E '^  title=upstream-rebase: 2026.02.5$|^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
+rm "$T_ROOT/origin.git/hooks/pre-receive"
 
 t_done

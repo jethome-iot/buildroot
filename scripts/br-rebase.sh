@@ -240,6 +240,13 @@ cmd_rebase() {
 	mkdir -p "$out"
 	git rev-parse --verify --quiet "refs/upstream-tags/$tag" >/dev/null ||
 		br_die "$tag: run verify-tag first"
+	# A local <tag>-jethome other than the bare upstream tag holds work:
+	# never overwrite it.
+	local have
+	have=$(git rev-parse --verify --quiet "refs/heads/$tag-jethome" || true)
+	if [[ -n $have && $have != "$(git rev-parse "refs/upstream-tags/$tag^{commit}")" ]]; then
+		br_die "local branch $tag-jethome is at $have, not on $tag: move it away first"
+	fi
 	src=$(cmd_source "$tag")
 	src=${src#pin }
 	printf '%s\n' "$src" >"$out/source"
