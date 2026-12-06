@@ -216,9 +216,20 @@ Workflow `.github/workflows/upstream-check.yml` на ветке `jethome`:
   уже есть в `origin`. Если upstream поменяет файл, push новой ветки получит отказ: workflow
   открывает issue, push делается вручную или токеном GitHub App с правом `workflows` из секрета.
   Первый прогон это проверяет.
-- Публичный репозиторий и self-hosted runner: workflow не принимает код из чужих PR. CI
-  инструментов (`ci.yml`: shellcheck, actionlint, тесты скрипта) идёт на `pull_request` только
-  для веток этого репозитория (`head.repo.full_name == github.repository`).
+- Публичный репозиторий и self-hosted runner. Для `pull_request` из форка GitHub берёт workflow
+  из самого PR: автор может убрать любое условие из `ci.yml` или добавить свой workflow на те же
+  runner'ы, поэтому YAML защитой не служит. Защита — настройки вне PR:
+  - политика одобрения запусков fork-PR `all_external_contributors` у репозитория и организации
+    (проверено 2026-12-06, `actions/permissions/fork-pr-contributor-approval`): без одобрения
+    сопровождающего workflow из форка не запускается;
+  - сопровождающий одобряет запуск fork-PR только после чтения изменений в `.github/` и
+    `scripts/`; PR с правкой `.github/` от внешнего автора не одобряется;
+  - условие `head.repo.full_name == github.repository` в `ci.yml` (shellcheck, actionlint, тесты
+    скрипта) только отсекает лишние запуски.
+
+  Группа runner'ов `Default` (`allows_public_repositories: true`, `restricted_to_workflows:
+  false`) общая для организации; ограничение её списком workflow меняет все репозитории и в этот
+  план не входит.
 
 ## 5. Порядок работ
 

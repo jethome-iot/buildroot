@@ -45,6 +45,9 @@ upstream — план `docs/plans/0001-fork-maintenance.md`.
   только с подписью, прошедшей `git verify-tag` по ключам из `keys/`. Обход — только под CVE, с
   причиной в коммите.
 - **Секреты** в репозиторий, планы, журналы CI и чат не попадают; только env и секреты GitHub.
+- **Self-hosted runner'ы и fork-PR.** Workflow fork-PR берутся из самого PR. Запуск fork-PR
+  одобряется только после чтения изменений в `.github/` и `scripts/`; правка `.github/` внешним
+  автором не одобряется.
 - **Язык.** Документация и описания PR — по-русски; код, комментарии в коде, коммиты —
   по-английски.
 - **Git на `jethome`.** Conventional commits со scope `ci`, `scripts`, `docs`, `repo`
