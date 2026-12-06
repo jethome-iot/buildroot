@@ -1,0 +1,390 @@
+#!/usr/bin/env bash
+# Transfer the JetHome patch series onto upstream Buildroot tags.
+#
+# Runs inside a Buildroot work repository (current directory) that has the
+# remotes named by BR_ORIGIN (the fork) and BR_UPSTREAM (upstream Buildroot).
+# See docs/plans/0001-fork-maintenance.md, sections 2 and 3.
+#
+# Commands:
+#   verify-tag <tag>            fetch <tag> from upstream into
+#                               refs/upstream-tags/<tag> and check it
+#   check-gpg-status [<file>]   check `git verify-tag --raw` output (file or
+#                               stdin) against keys/fingerprints
+#   fetch-pins                  fetch <tag>-jethome-<N> tags from origin
+#   source <tag>                print the source of the series for <tag>
+#   manifest <source>           print the manifest of a source
+#   rebase <tag>                replay the series onto <tag>
+#   pin <tag> [--draft <file>] [--push]
+#                               tag the tip of <tag>-jethome as the next
+#                               <tag>-jethome-<N>
+#
+# Environment:
+#   BR_ORIGIN      fork remote (default: origin)
+#   BR_UPSTREAM    upstream remote (default: upstream)
+#   BR_KEYS_DIR    keys directory (default: keys/ next to scripts/)
+#   BR_CONF        tracking config (default: tracking.conf next to scripts/)
+#   BR_NOW         current time, Unix seconds (default: now)
+#   BR_OUT         output directory of `rebase` (default: ./br-out/<tag>)
+
+set -euo pipefail
+
+BR_TOOLS=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=scripts/lib.sh
+. "$BR_TOOLS/scripts/lib.sh"
+
+BR_ORIGIN=${BR_ORIGIN:-origin}
+BR_UPSTREAM=${BR_UPSTREAM:-upstream}
+BR_KEYS_DIR=${BR_KEYS_DIR:-$BR_TOOLS/keys}
+BR_CONF=${BR_CONF:-$BR_TOOLS/tracking.conf}
+
+PIN_RE='^([0-9]{4}\.[0-9]{2}(\.[0-9]+)?)-jethome-([0-9]+)$'
+
+br_now() { printf '%s\n' "${BR_NOW:-$(date +%s)}"; }
+
+br_min_age_days() { br_conf "$BR_CONF" min_age_days || printf '7\n'; }
+
+# Last second (UTC) of a YYYY-MM-DD date.
+br_date_end() {
+	local d=$1
+	[[ $d =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || br_die "bad date $d"
+	date -u -d "$d 23:59:59" +%s 2>/dev/null || date -u -j -f '%Y-%m-%d %H:%M:%S' "$d 23:59:59" +%s
+}
+
+# --- upstream tag verification ---------------------------------------------
+
+# Read GnuPG status lines (`git verify-tag --raw`) from stdin and accept them
+# only for a good signature by a listed primary key. Prints the reason of a
+# rejection.
+br_check_gpg_status() {
+	local fprfile=$1 status fpr="" line bad
+	status=$(cat)
+	bad=$(grep -Eo '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|NO_PUBKEY)' <<<"$status" | head -n1) || true
+	if [[ -n $bad ]]; then
+		printf '%s\n' "${bad#\[GNUPG:\] }"
+		return 1
+	fi
+	line=$(grep -E '^\[GNUPG:\] VALIDSIG ' <<<"$status" | head -n1) || true
+	if [[ -z $line ]] || ! grep -Eq '^\[GNUPG:\] GOODSIG ' <<<"$status"; then
+		printf 'no GOODSIG/VALIDSIG\n'
+		return 1
+	fi
+	# VALIDSIG <fpr> <date> <ts> <exp> <ver> <res> <pk-algo> <hash> <class> <primary-fpr>
+	fpr=$(awk '{print $NF}' <<<"$line")
+	if ! awk -v f="$fpr" '!/^#/ && $1 == f {found = 1} END {exit !found}' "$fprfile"; then
+		printf 'key %s not listed\n' "$fpr"
+		return 1
+	fi
+	return 0
+}
+
+# Create a GnuPG home with only keys/*.asc and check that the imported
+# primary keys are exactly the listed ones. Prints the directory.
+br_keyring() {
+	local home listed imported
+	home=$(mktemp -d)
+	chmod 700 "$home"
+	shopt -s nullglob
+	local keys=("$BR_KEYS_DIR"/*.asc)
+	shopt -u nullglob
+	((${#keys[@]})) || br_die "no keys in $BR_KEYS_DIR"
+	GNUPGHOME=$home gpg --batch --quiet --import "${keys[@]}" 2>/dev/null
+	imported=$(GNUPGHOME=$home gpg --batch --with-colons --list-keys |
+		awk -F: '$1 == "pub" {want = 1; next} want && $1 == "fpr" {print $10; want = 0}' | sort)
+	listed=$(awk '!/^#/ && NF {print $1}' "$BR_KEYS_DIR/fingerprints" | sort)
+	if [[ $imported != "$listed" ]]; then
+		rm -rf "$home"
+		br_die "keys/*.asc do not match keys/fingerprints"
+	fi
+	printf '%s\n' "$home"
+}
+
+# Verify <tag> from upstream. Structural checks (exact upstream ref and
+# object, annotated tag with this name, age) are fatal. Prints:
+#   signature good | signature rejected <reason>
+#   existing yes|no   (tag date not after trusted_until in tracking.conf)
+cmd_verify_tag() {
+	local tag=$1 oid fetched name ttype tdate age min home status reason rc=0 trusted
+	br_is_final_tag "$tag" || br_die "$tag is not a final release tag"
+	oid=$(git ls-remote "$BR_UPSTREAM" "refs/tags/$tag" | awk '{print $1}')
+	[[ -n $oid ]] || br_die "$tag: no refs/tags/$tag in $BR_UPSTREAM"
+	git fetch --quiet --no-tags "$BR_UPSTREAM" "+refs/tags/$tag:refs/upstream-tags/$tag"
+	fetched=$(git rev-parse "refs/upstream-tags/$tag")
+	[[ $fetched == "$oid" ]] || br_die "$tag: fetched $fetched, ls-remote $oid"
+	ttype=$(git cat-file -t "$fetched")
+	[[ $ttype == tag ]] || br_die "$tag: not an annotated tag ($ttype)"
+	name=$(git cat-file -p "$fetched" | awk '/^tag / {print $2; exit}')
+	[[ $name == "$tag" ]] || br_die "$tag: tag object names $name"
+	tdate=$(git for-each-ref --format='%(taggerdate:unix)' "refs/upstream-tags/$tag")
+	min=$(br_min_age_days)
+	age=$(($(br_now) - tdate))
+	((age >= min * 86400)) || br_die "$tag: tagged $((age / 3600)) h ago, needs $min days"
+	home=$(br_keyring)
+	status=$(GNUPGHOME=$home git verify-tag --raw "refs/upstream-tags/$tag" 2>&1) || rc=$?
+	rm -rf "$home"
+	if reason=$(br_check_gpg_status "$BR_KEYS_DIR/fingerprints" <<<"$status") && ((rc == 0)); then
+		printf 'signature good\n'
+	else
+		[[ -n $reason ]] || reason="git verify-tag exit $rc"
+		printf 'signature rejected %s\n' "$reason"
+	fi
+	trusted=$(br_conf "$BR_CONF" trusted_until) || trusted=""
+	if [[ -n $trusted ]] && ((tdate <= $(br_date_end "$trusted"))); then
+		printf 'existing yes\n'
+	else
+		printf 'existing no\n'
+	fi
+}
+
+# --- pin tags and manifests -------------------------------------------------
+
+# Fetch every <tag>-jethome-<N> tag of origin; an existing local tag with the
+# same name and another object makes the fetch fail.
+cmd_fetch_pins() {
+	local refs=() name
+	while read -r _ name; do
+		name=${name#refs/tags/}
+		[[ $name == *'^{}' ]] && continue
+		[[ $name =~ $PIN_RE ]] && refs+=("refs/tags/$name:refs/tags/$name")
+	done < <(git ls-remote --tags "$BR_ORIGIN")
+	((${#refs[@]})) || return 0
+	git fetch --quiet --no-tags "$BR_ORIGIN" "${refs[@]}"
+}
+
+# Print local pin tags as "<tag> <N> <name>".
+br_pins() {
+	local name
+	while read -r name; do
+		[[ $name =~ $PIN_RE ]] && printf '%s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" "$name"
+	done < <(git tag -l '*-jethome-*')
+}
+
+# Print the source of the series for target <tag>: "pin <name>" or
+# "bootstrap". Same line, not newer than the target, first; else the newest
+# accepted state of any line.
+cmd_source() {
+	local target=$1 line best="" bestkey=-1 any="" anykey=-1 t n name k
+	line=$(br_line "$target")
+	declare -A maxn=()
+	while read -r t n name; do
+		[[ $t == "$target" ]] && continue
+		if [[ -z ${maxn[$t]:-} ]] || ((n > ${maxn[$t]})); then maxn[$t]=$n; fi
+	done < <(br_pins)
+	for t in "${!maxn[@]}"; do
+		k=$(br_vkey "$t")
+		if [[ $(br_line "$t") == "$line" ]] && br_ver_le "$t" "$target" && ((k > bestkey)); then
+			best=$t
+			bestkey=$k
+		fi
+		if ((k > anykey)); then
+			any=$t
+			anykey=$k
+		fi
+	done
+	[[ -n $best ]] || best=$any
+	if [[ -n $best ]]; then
+		printf 'pin %s-jethome-%s\n' "$best" "${maxn[$best]}"
+	else
+		printf 'bootstrap\n'
+	fi
+}
+
+# Print the manifest of a source: a pin tag name or "bootstrap".
+cmd_manifest() {
+	local src=$1 branch base
+	if [[ $src == bootstrap ]]; then
+		branch=$(br_conf "$BR_CONF" bootstrap_branch) || br_die "no bootstrap_branch in $BR_CONF"
+		base=$(br_conf "$BR_CONF" bootstrap_base) || br_die "no bootstrap_base in $BR_CONF"
+		git fetch --quiet --no-tags "$BR_ORIGIN" "+refs/heads/$branch:refs/br/bootstrap"
+		git rev-list --reverse --no-merges "$base..refs/br/bootstrap" | sed 's/^/applied /'
+		return 0
+	fi
+	[[ $src =~ $PIN_RE ]] || br_die "$src is not a pin tag"
+	git cat-file -p "refs/tags/$src" |
+		awk '/^-----BEGIN PGP/ {exit} f && /^(applied|upstream) [0-9a-f]+$/ {print; next}
+			f && /^superseded [0-9.]+ [0-9a-f]+$/ {print; next} /^Series:$/ {f = 1}'
+}
+
+# --- replay -------------------------------------------------------------------
+
+br_patch_id() { git show "$1" | git patch-id --stable | awk '{print $1}'; }
+
+# True if superseded <stag> applies to target <tag>: <stag> is an ancestor
+# of <tag> (the YYYY.MM chain is linked by ancestry).
+br_superseded_for() {
+	local stag=$1 target=$2
+	git fetch --quiet --no-tags "$BR_UPSTREAM" "+refs/tags/$stag:refs/upstream-tags/$stag" || return 1
+	git merge-base --is-ancestor "refs/upstream-tags/$stag^{commit}" "refs/upstream-tags/$target^{commit}"
+}
+
+cmd_rebase() {
+	local tag=$1 out src wt kind sha stag tip status=applied
+	out=${BR_OUT:-$PWD/br-out/$tag}
+	rm -rf "$out"
+	mkdir -p "$out"
+	git rev-parse --verify --quiet "refs/upstream-tags/$tag" >/dev/null ||
+		br_die "$tag: run verify-tag first"
+	src=$(cmd_source "$tag")
+	src=${src#pin }
+	printf '%s\n' "$src" >"$out/source"
+	cmd_manifest "$src" >"$out/manifest.source"
+	wt=$(mktemp -d)
+	git worktree add --quiet --detach "$wt" "refs/upstream-tags/$tag^{commit}"
+	: >"$out/manifest.draft"
+	while read -r kind sha rest; do
+		if [[ $kind == superseded ]]; then
+			stag=$sha
+			sha=$rest
+			if br_superseded_for "$stag" "$tag"; then
+				printf 'superseded %s %s\n' "$stag" "$sha" >>"$out/manifest.draft"
+				continue
+			fi
+		fi
+		if git -C "$wt" cherry-pick "$sha" >/dev/null 2>&1; then
+			printf 'applied %s %s\n' "$(git -C "$wt" rev-parse HEAD)" "$sha" >>"$out/manifest.draft"
+		elif [[ -z $(git -C "$wt" ls-files -u) ]] && git -C "$wt" diff --cached --quiet; then
+			git -C "$wt" cherry-pick --skip >/dev/null 2>&1
+			printf 'upstream %s\n' "$sha" >>"$out/manifest.draft"
+		else
+			{
+				printf 'commit %s %s\n' "$sha" "$(git log -1 --format=%s "$sha")"
+				git -C "$wt" diff --name-only --diff-filter=U | sed 's/^/file /'
+			} >"$out/conflict"
+			git -C "$wt" cherry-pick --abort >/dev/null 2>&1 || true
+			status=conflict
+			break
+		fi
+	done < <(awk '{print $1, $2, $3}' "$out/manifest.source")
+	tip=$(git -C "$wt" rev-parse HEAD)
+	git worktree remove --force "$wt"
+	if [[ $status == applied ]] && [[ $tip == "$(git rev-parse "refs/upstream-tags/$tag^{commit}")" ]]; then
+		status=empty
+	fi
+	git update-ref "refs/heads/$tag-jethome" "refs/upstream-tags/$tag^{commit}"
+	if [[ $status == applied ]]; then
+		git update-ref "refs/heads/rebase/$tag-jethome" "$tip"
+	fi
+	printf '%s\n' "$status" >"$out/status"
+	br_log "$tag: $status (source $src)"
+}
+
+# --- pin ----------------------------------------------------------------------
+
+# Next free N for <tag>: above every local and origin pin tag of <tag>.
+br_next_n() {
+	local tag=$1 n max=0 name
+	while read -r name; do
+		[[ $name =~ $PIN_RE ]] || continue
+		[[ ${BASH_REMATCH[1]} == "$tag" ]] || continue
+		n=${BASH_REMATCH[3]}
+		((n > max)) && max=$n
+	done < <({
+		git tag -l "$tag-jethome-*"
+		git ls-remote --tags "$BR_ORIGIN" "refs/tags/$tag-jethome-*" 2>/dev/null |
+			awk '{sub("refs/tags/", "", $2); print $2}'
+	} | sed 's/\^{}$//')
+	printf '%s\n' $((max + 1))
+}
+
+# Build the manifest of <tag>..<tip> against a draft and print it.
+br_build_manifest() {
+	local tag=$1 tip=$2 draft=$3 c d old pid found
+	declare -A dpid=() dsubj=() used=() explicit=()
+	local dapplied=()
+	while read -r kind sha old; do
+		[[ $kind == applied ]] || continue
+		dapplied+=("$sha")
+		[[ -n $old ]] && explicit[$sha]=$old
+		dpid[$sha]=$(br_patch_id "$sha")
+		dsubj[$sha]=$(git log -1 --format=%s "$sha")
+	done <"$draft"
+	local base
+	base=$(git rev-parse "refs/upstream-tags/$tag^{commit}")
+	while read -r c; do
+		found=""
+		if [[ -n ${explicit[$c]:-} ]] || [[ " ${dapplied[*]} " == *" $c "* ]]; then
+			found=$c
+		else
+			pid=$(br_patch_id "$c")
+			for d in "${dapplied[@]}"; do
+				[[ -z ${used[$d]:-} && ${dpid[$d]} == "$pid" ]] && found=$d && break
+			done
+			if [[ -z $found ]]; then
+				for d in "${dapplied[@]}"; do
+					[[ -z ${used[$d]:-} && ${dsubj[$d]} == "$(git log -1 --format=%s "$c")" ]] && found=$d && break
+				done
+			fi
+		fi
+		[[ -n $found ]] && used[$found]=1
+		printf 'applied %s\n' "$c"
+	done < <(git rev-list --reverse --no-merges "$base..$tip")
+	for d in "${dapplied[@]}"; do
+		[[ -n ${used[$d]:-} ]] && continue
+		br_die "draft entry applied $d has no commit in $tag..$tip"
+	done
+	grep -E '^(upstream|superseded) ' "$draft" || true
+}
+
+cmd_pin() {
+	local tag=$1 draft="" push=0 tip n name msg prev tmpdraft manifest
+	shift
+	while (($#)); do
+		case $1 in
+		--draft)
+			draft=$2
+			shift 2
+			;;
+		--push)
+			push=1
+			shift
+			;;
+		*) br_die "pin: unknown option $1" ;;
+		esac
+	done
+	git rev-parse --verify --quiet "refs/upstream-tags/$tag" >/dev/null ||
+		br_die "$tag: run verify-tag first"
+	git fetch --quiet --no-tags "$BR_ORIGIN" "+refs/heads/$tag-jethome:refs/br/pin-tip" ||
+		br_die "no branch $tag-jethome in $BR_ORIGIN"
+	tip=$(git rev-parse refs/br/pin-tip)
+	tmpdraft=$(mktemp)
+	if [[ -n $draft ]]; then
+		cp "$draft" "$tmpdraft"
+	else
+		prev=$(br_pins | awk -v t="$tag" '$1 == t' | sort -k2,2n | tail -n1 | awk '{print $3}')
+		[[ -n $prev ]] || br_die "$tag: no previous pin tag, pass --draft"
+		cmd_manifest "$prev" >"$tmpdraft"
+	fi
+	n=$(br_next_n "$tag")
+	name=$tag-jethome-$n
+	if git rev-parse --verify --quiet "refs/tags/$name" >/dev/null; then
+		br_die "$name already exists"
+	fi
+	manifest=$(br_build_manifest "$tag" "$tip" "$tmpdraft") || {
+		rm -f "$tmpdraft"
+		br_die "$name: manifest does not match $tag..$tip"
+	}
+	rm -f "$tmpdraft"
+	msg=$(printf '%s\n\nUpstream: %s\nSeries:\n%s\n' "$name" "$tag" "$manifest")
+	git tag -a -m "$msg" "$name" "$tip"
+	br_log "$name -> $tip"
+	if ((push)); then
+		git push --quiet "$BR_ORIGIN" "refs/tags/$name"
+	fi
+	printf '%s\n' "$name"
+}
+
+main() {
+	local cmd=${1:-}
+	(($#)) && shift
+	case $cmd in
+	verify-tag) cmd_verify_tag "$@" ;;
+	check-gpg-status) br_check_gpg_status "$BR_KEYS_DIR/fingerprints" <"${1:-/dev/stdin}" ;;
+	fetch-pins) cmd_fetch_pins ;;
+	source) cmd_source "$@" ;;
+	manifest) cmd_manifest "$@" ;;
+	rebase) cmd_rebase "$@" ;;
+	pin) cmd_pin "$@" ;;
+	*) br_die "usage: br-rebase.sh verify-tag|check-gpg-status|fetch-pins|source|manifest|rebase|pin ..." ;;
+	esac
+}
+
+main "$@"

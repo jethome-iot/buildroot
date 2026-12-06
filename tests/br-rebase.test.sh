@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Tests of scripts/br-rebase.sh on a local fixture (tests/lib.sh).
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+t_fixture
+trap t_cleanup EXIT
+cd "$T_WORK"
+
+# --- check-gpg-status -----------------------------------------------------------
+
+fpr=$T_KEY1
+good=$(printf '[GNUPG:] GOODSIG X Y\n[GNUPG:] VALIDSIG S 2026-01-01 1 0 4 0 22 8 00 %s\n' "$fpr")
+t_run "gpg status: good signature by a listed key" 0 "$BR" check-gpg-status <<<"$good"
+t_run "gpg status: EXPKEYSIG is rejected" 1 "$BR" check-gpg-status \
+	<<<"$(printf '[GNUPG:] EXPKEYSIG X Y\n[GNUPG:] VALIDSIG S 2026-01-01 1 0 4 0 22 8 00 %s\n' "$fpr")"
+t_eq "gpg status: rejection names EXPKEYSIG" "$T_OUT" "EXPKEYSIG"
+t_run "gpg status: REVKEYSIG with GOODSIG is rejected" 1 "$BR" check-gpg-status \
+	<<<"$(printf '%s\n[GNUPG:] REVKEYSIG X Y\n' "$good")"
+t_run "gpg status: unlisted key is rejected" 1 "$BR" check-gpg-status \
+	<<<"$(printf '[GNUPG:] GOODSIG X Y\n[GNUPG:] VALIDSIG S 2026-01-01 1 0 4 0 22 8 00 %s\n' "$T_KEY2")"
+t_run "gpg status: VALIDSIG without GOODSIG is rejected" 1 "$BR" check-gpg-status \
+	<<<"$(printf '[GNUPG:] VALIDSIG S 2026-01-01 1 0 4 0 22 8 00 %s\n' "$fpr")"
+
+# --- verify-tag -------------------------------------------------------------------
+
+t_run "verify-tag: signed upstream tag" 0 "$BR" verify-tag 2026.02.1
+t_eq "verify-tag: good signature, not existing" "$T_OUT" $'signature good\nexisting no'
+t_run "verify-tag: tag signed by an unlisted key passes structure" 0 "$BR" verify-tag 2026.02.3
+t_match "verify-tag: unlisted key reported" "$T_OUT" '^signature rejected (ERRSIG|NO_PUBKEY)'
+t_run "verify-tag: lightweight tag is fatal" 1 "$BR" verify-tag 2026.02.4
+t_run "verify-tag: missing upstream tag is fatal" 1 "$BR" verify-tag 2026.02.9
+t_run "verify-tag: rc tag name is fatal" 1 "$BR" verify-tag 2026.05-rc1
+t_run "verify-tag: tag younger than 7 days is fatal" 1 \
+	env BR_NOW=$((T_EPOCH + 300 + 6 * 86400)) "$BR" verify-tag 2026.02.1
+BR_CONF_SAVED=$BR_CONF
+BR_CONF="$T_ROOT/tracking-trusted.conf"
+sed 's/^trusted_until=.*/trusted_until=2026-01-01/' "$BR_CONF_SAVED" >"$BR_CONF"
+t_run "verify-tag: tag on or before trusted_until" 0 env BR_CONF="$BR_CONF" "$BR" verify-tag 2026.02.3
+t_match "verify-tag: existing yes" "$T_OUT" $'\nexisting yes$'
+BR_CONF=$BR_CONF_SAVED
+git tag -m forged 2026.02.2 "$T_BASE"
+t_run "verify-tag: a local tag of the same name is ignored" 0 "$BR" verify-tag 2026.02.2
+t_eq "verify-tag: upstream object verified" "$T_OUT" $'signature good\nexisting no'
+t_eq "verify-tag: upstream object in refs/upstream-tags" \
+	"$(git rev-parse refs/upstream-tags/2026.02.2)" "$(git -C "$T_ROOT/upstream" rev-parse refs/tags/2026.02.2)"
+git tag -d 2026.02.2 >/dev/null
+
+# --- source and rebase ------------------------------------------------------------
+
+t_eq "source: bootstrap before any pin tag" "$("$BR" source 2026.02.1)" "bootstrap"
+
+"$BR" verify-tag 2026.02.2 >/dev/null
+"$BR" verify-tag 2026.05 >/dev/null
+
+t_run "rebase 2026.02.1" 0 "$BR" rebase 2026.02.1
+t_eq "rebase 2026.02.1: status" "$(cat br-out/2026.02.1/status)" "applied"
+t_eq "rebase 2026.02.1: two commits on the tag" \
+	"$(git rev-list --count refs/upstream-tags/2026.02.1..rebase/2026.02.1-jethome)" "2"
+t_eq "rebase 2026.02.1: branch on the upstream tag" \
+	"$(git rev-parse 2026.02.1-jethome)" "$(git rev-parse 'refs/upstream-tags/2026.02.1^{commit}')"
+
+t_run "rebase 2026.02.2" 0 "$BR" rebase 2026.02.2
+t_eq "rebase 2026.02.2: J1 dropped as upstream" \
+	"$(awk '{print $1, $NF}' br-out/2026.02.2/manifest.draft)" "upstream $T_J1"$'\n'"applied $T_J2"
+
+t_run "rebase 2026.05" 0 "$BR" rebase 2026.05
+t_eq "rebase 2026.05: conflict" "$(cat br-out/2026.05/status)" "conflict"
+t_match "rebase 2026.05: conflicting commit and file" "$(cat br-out/2026.05/conflict)" \
+	"^commit $T_J2 package/b: bump to version 2"$'\n'"file package/b.mk$"
+t_eq "rebase 2026.05: no rebase branch" \
+	"$(git rev-parse --verify --quiet rebase/2026.05-jethome || echo none)" "none"
+
+# --- pin --------------------------------------------------------------------------
+
+# Simulate a rebase-merge: the series lands on 2026.02.1-jethome as new commits.
+sim="$T_ROOT/sim"
+git worktree add -q --detach "$sim" 'refs/upstream-tags/2026.02.1^{commit}'
+GIT_COMMITTER_DATE="@$((T_EPOCH + 5000)) +0000" git -C "$sim" cherry-pick \
+	"$(git rev-parse rebase/2026.02.1-jethome~1)" "$(git rev-parse rebase/2026.02.1-jethome)" >/dev/null
+merged=$(git -C "$sim" rev-parse HEAD)
+git worktree remove --force "$sim"
+git push -q origin "$merged:refs/heads/2026.02.1-jethome"
+
+t_run "pin: first tag from the rebase draft" 0 "$BR" pin 2026.02.1 --draft br-out/2026.02.1/manifest.draft --push
+t_eq "pin: name" "$(tail -n1 <<<"$T_OUT")" "2026.02.1-jethome-1"
+t_eq "pin: tag on the merged tip" "$(git rev-parse '2026.02.1-jethome-1^{commit}')" "$merged"
+t_eq "pin: manifest holds merged SHAs" "$("$BR" manifest 2026.02.1-jethome-1)" \
+	"applied $(git rev-parse "$merged~1")"$'\n'"applied $merged"
+t_eq "pin: pushed to origin" "$(git ls-remote origin refs/tags/2026.02.1-jethome-1 | wc -l | tr -d ' ')" "1"
+
+t_run "pin: second tag takes the next N" 0 "$BR" pin 2026.02.1
+t_eq "pin: next N" "$(tail -n1 <<<"$T_OUT")" "2026.02.1-jethome-2"
+
+printf 'applied %s\n' "$T_J1" >"$T_ROOT/bad.draft"
+printf 'applied %s\n' "$(git rev-parse rebase/2026.02.2-jethome)" >>"$T_ROOT/bad.draft"
+printf 'applied %s\n' "$(git hash-object -t commit -w --stdin <<<"tree $(git rev-parse "$merged^{tree}")
+author A <a@x> 1 +0000
+committer A <a@x> 1 +0000
+
+unrelated")" >>"$T_ROOT/bad.draft"
+t_run "pin: draft entry without a commit is fatal" 1 "$BR" pin 2026.02.1 --draft "$T_ROOT/bad.draft"
+t_eq "pin: no tag after a failed pin" \
+	"$(git rev-parse --verify --quiet refs/tags/2026.02.1-jethome-3 || echo none)" "none"
+
+git tag -f -m other 2026.02.1-jethome-9 'refs/upstream-tags/2026.02.1^{commit}' >/dev/null
+git push -q origin refs/tags/2026.02.1-jethome-9
+git tag -d 2026.02.1-jethome-9 >/dev/null
+git tag -m local 2026.02.1-jethome-9 "$merged"
+t_run "fetch-pins: a local tag with another object fails" 1 "$BR" fetch-pins
+git tag -d 2026.02.1-jethome-9 >/dev/null
+t_run "fetch-pins: fetches origin pin tags" 0 "$BR" fetch-pins
+
+# --- source after pins, superseded --------------------------------------------------
+
+t_eq "source: same line" "$("$BR" source 2026.02.2)" "pin 2026.02.1-jethome-9"
+t_eq "source: other line takes the newest state" "$("$BR" source 2026.05)" "pin 2026.02.1-jethome-9"
+
+# J2 is superseded from 2026.05 on: the branch keeps only J1.
+git push -q --force-with-lease="refs/heads/2026.02.1-jethome:$merged" origin "$merged~1:refs/heads/2026.02.1-jethome"
+draft="$T_ROOT/superseded.draft"
+printf 'applied %s\nsuperseded 2026.05 %s\n' "$(git rev-parse "$merged~1")" "$merged" >"$draft"
+t_run "pin: superseded entry is carried over" 0 "$BR" pin 2026.02.1 --draft "$draft"
+sup=$(tail -n1 <<<"$T_OUT")
+t_eq "pin: superseded manifest" "$("$BR" manifest "$sup")" \
+	"applied $(git rev-parse "$merged~1")"$'\n'"superseded 2026.05 $merged"
+t_eq "source: highest N of the tag" "$("$BR" source 2026.05)" "pin $sup"
+
+t_run "rebase 2026.05 with J2 superseded" 0 "$BR" rebase 2026.05
+t_eq "rebase 2026.05: applied without conflict" "$(cat br-out/2026.05/status)" "applied"
+t_eq "rebase 2026.05: J2 stays superseded" "$(awk '$1 == "superseded" {print $2, $3}' br-out/2026.05/manifest.draft)" \
+	"2026.05 $merged"
+t_run "rebase 2026.02.2 replays the superseded patch" 0 "$BR" rebase 2026.02.2
+t_eq "rebase 2026.02.2: J1 upstream, J2 applied" "$(awk '{print $1}' br-out/2026.02.2/manifest.draft | tr '\n' ' ')" \
+	"upstream applied "
+
+t_done
