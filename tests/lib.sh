@@ -161,7 +161,7 @@ t_fixture() {
 	export BR_CONF="$T_ROOT/tracking.conf"
 	cat >"$BR_CONF" <<-EOF
 		min_age_days=7
-		trusted_until=2000-01-01
+		existing_tags=
 		bootstrap_branch=2026.02.x-jethome
 		bootstrap_base=$T_BASE
 	EOF

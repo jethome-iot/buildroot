@@ -100,13 +100,13 @@ setup_work() {
 	load_remote_pins
 }
 
-# Pin tags published on origin, "<name> <commit>" per line. Only these
-# count as accepted: a local tag whose push failed does not.
+# Annotated pin tags published on origin, "<name> <commit>" per line. Only
+# these count as accepted: a local tag whose push failed does not, and a
+# lightweight tag (no peeled ^{} line) has no manifest.
 REMOTE_PINS=""
 load_remote_pins() {
 	REMOTE_PINS=$(git ls-remote --tags origin 'refs/tags/*-jethome-*' |
-		awk '{n = $2; sub("refs/tags/", "", n); if (n ~ /\^\{\}$/) {sub(/\^\{\}$/, "", n); peeled[n] = $1} else plain[n] = $1}
-			END {for (n in plain) print n, (n in peeled ? peeled[n] : plain[n])}')
+		awk '{n = $2; sub("refs/tags/", "", n); if (n ~ /\^\{\}$/) {sub(/\^\{\}$/, "", n); print n, $1}}')
 }
 
 remote_pins_of() {

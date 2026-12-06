@@ -44,13 +44,6 @@ br_now() { printf '%s\n' "${BR_NOW:-$(date +%s)}"; }
 
 br_min_age_days() { br_conf "$BR_CONF" min_age_days || printf '7\n'; }
 
-# Last second (UTC) of a YYYY-MM-DD date.
-br_date_end() {
-	local d=$1
-	[[ $d =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || br_die "bad date $d"
-	date -u -d "$d 23:59:59" +%s 2>/dev/null || date -u -j -f '%Y-%m-%d %H:%M:%S' "$d 23:59:59" +%s
-}
-
 # --- upstream tag verification ---------------------------------------------
 
 # Read GnuPG status lines (`git verify-tag --raw`) from stdin and accept them
@@ -102,9 +95,9 @@ br_keyring() {
 # Verify <tag> from upstream. Structural checks (exact upstream ref and
 # object, annotated tag with this name, age) are fatal. Prints:
 #   signature good | signature rejected <reason>
-#   existing yes|no   (tag date not after trusted_until in tracking.conf)
+#   existing yes|no   (<tag>:<object id> listed in existing_tags of tracking.conf)
 cmd_verify_tag() {
-	local tag=$1 oid fetched name ttype tdate age min home status reason rc=0 trusted
+	local tag=$1 oid fetched name ttype tdate age min home status reason rc=0 existing
 	br_is_final_tag "$tag" || br_die "$tag is not a final release tag"
 	oid=$(git ls-remote "$BR_UPSTREAM" "refs/tags/$tag" | awk '{print $1}')
 	[[ -n $oid ]] || br_die "$tag: no refs/tags/$tag in $BR_UPSTREAM"
@@ -129,8 +122,8 @@ cmd_verify_tag() {
 		[[ -n $reason ]] || reason="git verify-tag exit $rc"
 		printf 'signature rejected %s\n' "$reason"
 	fi
-	trusted=$(br_conf "$BR_CONF" trusted_until) || trusted=""
-	if [[ -n $trusted ]] && ((tdate <= $(br_date_end "$trusted"))); then
+	existing=" $(br_conf "$BR_CONF" existing_tags || true) "
+	if [[ $existing == *" $tag:$oid "* ]]; then
 		printf 'existing yes\n'
 	else
 		printf 'existing no\n'
@@ -169,6 +162,8 @@ br_pins() {
 	while read -r name; do
 		[[ $name =~ $PIN_RE ]] || continue
 		[[ ${remote[$name]:-} == "$(git rev-parse "refs/tags/$name")" ]] || continue
+		# A lightweight pin has no manifest: never a source.
+		[[ $(git cat-file -t "refs/tags/$name") == tag ]] || continue
 		printf '%s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" "$name"
 	done <<<"$local_tags"
 }
@@ -215,6 +210,7 @@ cmd_manifest() {
 		return 0
 	fi
 	[[ $src =~ $PIN_RE ]] || br_die "$src is not a pin tag"
+	[[ $(git cat-file -t "refs/tags/$src") == tag ]] || br_die "$src is not an annotated tag"
 	git cat-file -p "refs/tags/$src" |
 		awk '/^-----BEGIN PGP/ {exit} f && /^(applied|upstream) [0-9a-f]+$/ {print; next}
 			f && /^superseded [0-9.]+ [0-9a-f]+$/ {print; next} /^Series:$/ {f = 1}'

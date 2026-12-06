@@ -36,9 +36,12 @@ t_run "verify-tag: tag younger than 7 days is fatal" 1 \
 	env BR_NOW=$((T_EPOCH + 300 + 6 * 86400)) "$BR" verify-tag 2026.02.1
 BR_CONF_SAVED=$BR_CONF
 BR_CONF="$T_ROOT/tracking-trusted.conf"
-sed 's/^trusted_until=.*/trusted_until=2026-01-01/' "$BR_CONF_SAVED" >"$BR_CONF"
-t_run "verify-tag: tag on or before trusted_until" 0 env BR_CONF="$BR_CONF" "$BR" verify-tag 2026.02.3
+sed "s/^existing_tags=.*/existing_tags=2026.02.1:0000 2026.02.3:$(git -C "$T_ROOT/upstream" rev-parse refs/tags/2026.02.3)/" \
+	"$BR_CONF_SAVED" >"$BR_CONF"
+t_run "verify-tag: tag listed in existing_tags" 0 env BR_CONF="$BR_CONF" "$BR" verify-tag 2026.02.3
 t_match "verify-tag: existing yes" "$T_OUT" $'\nexisting yes$'
+t_run "verify-tag: listed name with another object is not existing" 0 env BR_CONF="$BR_CONF" "$BR" verify-tag 2026.02.1
+t_match "verify-tag: existing no" "$T_OUT" $'\nexisting no$'
 BR_CONF=$BR_CONF_SAVED
 git tag -m forged 2026.02.2 "$T_BASE"
 t_run "verify-tag: a local tag of the same name is ignored" 0 "$BR" verify-tag 2026.02.2
@@ -153,6 +156,11 @@ git update-ref refs/heads/2026.02.1-jethome "$merged"
 t_run "rebase: a local branch holding work is not overwritten" 1 "$BR" rebase 2026.02.1
 t_eq "rebase: local branch kept" "$(git rev-parse refs/heads/2026.02.1-jethome)" "$merged"
 git update-ref refs/heads/2026.02.1-jethome 'refs/upstream-tags/2026.02.1^{commit}'
+
+git tag 2026.02.1-jethome-50 "$merged"
+git push -q origin refs/tags/2026.02.1-jethome-50
+t_eq "source: a lightweight pin is never a source" "$("$BR" source 2026.02.3)" "pin $sup"
+t_run "manifest: a lightweight pin is fatal" 1 "$BR" manifest 2026.02.1-jethome-50
 
 t_run "source: unreachable origin is fatal, not bootstrap" '!' env BR_ORIGIN="$T_ROOT/missing.git" "$BR" source 2026.02.3
 t_run "rebase: superseded tag fetch failure is fatal" '!' env BR_UPSTREAM="$T_ROOT/missing" "$BR" rebase 2026.02.2
