@@ -70,8 +70,11 @@ items_for() {
 	jq -c --arg t "$tag" 'select(.title == "upstream-rebase: \($t)" or (.title | startswith("upstream-rebase: \($t): ")))' <<<"$ITEMS"
 }
 
+# Print the manifest block of a body; fail if the block is missing or not
+# closed, so a missing manifest never becomes an empty draft.
 manifest_from_body() {
-	awk -v b="$MARK_BEGIN" -v e="$MARK_END" '$0 == b {f = 1; next} f && $0 == e {exit} f {print}'
+	awk -v b="$MARK_BEGIN" -v e="$MARK_END" '$0 == b {f = 1; next} f && $0 == e {done = 1; exit} f {print}
+		END {exit !done}'
 }
 
 # --- setup ------------------------------------------------------------------------
@@ -84,8 +87,10 @@ setup_work() {
 	fi
 	cd "$BR_WORK"
 	if [[ -n ${GH_TOKEN:-} ]]; then
+		# Only for github.com: upstream must never receive the token.
+		git config --unset-all credential.helper || true
 		# shellcheck disable=SC2016 # expanded by git's credential helper shell
-		git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+		git config credential.https://github.com.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
 	fi
 	git config user.name "github-actions[bot]"
 	git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -150,8 +155,11 @@ reconcile_one() {
 		fi
 		if [[ -n $closed ]] && [[ $(jq -r .state_reason <<<"$closed") == completed ]] &&
 			jq -r .body <<<"$closed" | grep -qxF "$MARK_BEGIN"; then
-			jq -r .body <<<"$closed" | manifest_from_body >"$draft"
-			pin_tag "$tag" "$draft" "$tip"
+			if jq -r .body <<<"$closed" | manifest_from_body >"$draft"; then
+				pin_tag "$tag" "$draft" "$tip"
+			else
+				no_manifest "$tag" "$(jq -r .number <<<"$closed")"
+			fi
 		fi
 		return 0
 	fi
@@ -163,14 +171,23 @@ reconcile_one() {
 		msha=$(gh_read "repos/$GH_REPO/pulls/$num" | jq -r 'select(.merged) | .merge_commit_sha // empty')
 		if [[ $msha == "$tip" ]]; then
 			git fetch --quiet --no-tags origin "+refs/pull/$num/head:refs/br/pr-$num"
-			jq -r .body <<<"$pr" | manifest_from_body >"$draft"
-			pin_tag "$tag" "$draft" "$tip"
+			if jq -r .body <<<"$pr" | manifest_from_body >"$draft"; then
+				pin_tag "$tag" "$draft" "$tip"
+			else
+				no_manifest "$tag" "$num"
+			fi
 			return 0
 		fi
 	done <<<"$prs"
 	open_issue "upstream-rebase: $tag: непринятое состояние ветки" \
 		"Вершина \`$tag-jethome\` (\`$tip\`) не помечена тегом \`$tag-jethome-<N>\` и не совпадает ни с upstream-тегом, ни с результатом слитого PR переноса. Если это ручная правка серии — принять её командой \`scripts/br-rebase.sh pin $tag\` (план 0001, §3 п. 2)." \
 		"$LABEL"
+}
+
+no_manifest() {
+	local tag=$1 num=$2
+	open_issue "upstream-rebase: $tag: тег не поставлен" \
+		"В описании #$num нет блока манифеста серии (\`$MARK_BEGIN\` … \`$MARK_END\`): тег \`$tag-jethome-<N>\` не ставится. Вернуть блок в описание или принять состояние командой \`scripts/br-rebase.sh pin $tag --draft <файл>\`." "$LABEL"
 }
 
 pin_tag() {

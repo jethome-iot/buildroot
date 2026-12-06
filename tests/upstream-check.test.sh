@@ -22,6 +22,8 @@ origin() { git -C "$T_ROOT/origin.git" "$@"; }
 # --- first run: transfers ------------------------------------------------------------
 
 t_run "first run" 0 env GH_TOKEN=secret-token "$CHECK"
+t_eq "token helper only for github.com" "$(git -C "$BR_WORK" config --get-regexp '^credential\.' | awk '{print $1}')" \
+	"credential.https://github.com.helper"
 log=$(cat "$FAKE_GH/log")
 t_match "2026.02.1: pull request" "$log" $'POST repos/jethome-iot/buildroot/pulls\n  title=upstream-rebase: 2026.02.1\n  head=rebase/2026.02.1-jethome\n  base=2026.02.1-jethome'
 t_match "2026.02.1: check-package status" "$log" "POST repos/jethome-iot/buildroot/statuses/[0-9a-f]{40}"
@@ -73,6 +75,14 @@ t_run "dry run" 0 env BR_DRY_RUN=1 "$CHECK"
 t_eq "dry run: no pin tag on origin" "$(origin tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "0"
 t_eq "dry run: no local pin tag" "$(git -C "$BR_WORK" tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "0"
 t_eq "dry run: no GitHub writes" "$(wc -l <"$FAKE_GH/log" | tr -d ' ')" "0"
+
+cp "$FAKE_GH/items.json" "$FAKE_GH/items.saved"
+jq 'map(if .number == 101 then .body = "no manifest here" else . end)' "$FAKE_GH/items.saved" >"$FAKE_GH/items.json"
+t_run "run with a manifest-less merged pull request" 0 "$CHECK"
+t_match "manifest missing: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.1: тег не поставлен"
+t_eq "manifest missing: no pin tag" "$(origin tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "0"
+cp "$FAKE_GH/items.saved" "$FAKE_GH/items.json"
+: >"$FAKE_GH/log"
 
 t_run "second run pins the merged pull request" 0 "$CHECK"
 t_eq "pin tag pushed" "$(origin rev-parse '2026.02.1-jethome-1^{commit}')" "$merged"
