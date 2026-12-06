@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Stand-in for gh in tests: `gh api [--paginate] <path> [-f k=v ...]`.
+# Reads answers from $FAKE_GH, appends writes to $FAKE_GH/log.
+set -euo pipefail
+[[ $1 == api ]] || { echo "fake gh: only api" >&2; exit 2; }
+shift
+[[ ${1:-} == --paginate ]] && shift
+path=$1
+shift
+if (($#)); then
+	n=$(($(wc -l <"$FAKE_GH/log" 2>/dev/null || echo 0) + 101))
+	{
+		printf 'POST %s\n' "$path"
+		while (($#)); do
+			[[ $1 == -f ]] && printf '  %s\n' "${2%%$'\n'*}"
+			shift 2
+		done
+	} >>"$FAKE_GH/log"
+	printf '{"number": %d}\n' "$n"
+	exit 0
+fi
+case $path in
+*/labels\?*) printf '[{"name":"upstream-rebase"},{"name":"security"}]\n' ;;
+*/issues\?*) cat "$FAKE_GH/items.json" 2>/dev/null || printf '[]\n' ;;
+*/pulls/*) cat "$FAKE_GH/pull-${path##*/}.json" ;;
+*) echo "fake gh: no answer for $path" >&2; exit 2 ;;
+esac

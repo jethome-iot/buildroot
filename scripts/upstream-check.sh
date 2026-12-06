@@ -1,0 +1,317 @@
+#!/usr/bin/env bash
+# Markdown bodies use literal backticks inside single-quoted printf formats.
+# shellcheck disable=SC2016
+# Daily upstream check: reconcile <tag>-jethome-<N> tags, find candidate
+# upstream tags, transfer the JetHome series and hand the result over as a
+# pull request or an issue. Plan: docs/plans/0001-fork-maintenance.md, §4.
+#
+# Usage: upstream-check.sh [<tag>]   (a tag: only that candidate)
+#
+# Environment:
+#   GH_REPO          owner/repo of the fork (required)
+#   GH_TOKEN         token for gh and git push (required unless BR_DRY_RUN)
+#   BR_WORK          Buildroot work repository (default: ./br-work)
+#   BR_ORIGIN_URL    fork URL (default: https://github.com/$GH_REPO.git)
+#   BR_UPSTREAM_URL  upstream URL (default: gitlab.com/buildroot.org/buildroot)
+#   BR_DRY_RUN       1: no push and no GitHub writes, print them instead
+#   BR_NOW, BR_CONF, BR_KEYS_DIR: see br-rebase.sh
+
+set -euo pipefail
+
+BR_TOOLS=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=scripts/lib.sh
+. "$BR_TOOLS/scripts/lib.sh"
+
+: "${GH_REPO:?GH_REPO is required}"
+BR_WORK=${BR_WORK:-$PWD/br-work}
+BR_ORIGIN_URL=${BR_ORIGIN_URL:-https://github.com/$GH_REPO.git}
+BR_UPSTREAM_URL=${BR_UPSTREAM_URL:-https://gitlab.com/buildroot.org/buildroot.git}
+BR_DRY_RUN=${BR_DRY_RUN:-0}
+BR_CONF=${BR_CONF:-$BR_TOOLS/tracking.conf}
+export BR_CONF BR_ORIGIN=origin BR_UPSTREAM=upstream
+BR="$BR_TOOLS/scripts/br-rebase.sh"
+LABEL=upstream-rebase
+MARK_BEGIN='<!-- br-manifest'
+MARK_END='-->'
+
+# --- GitHub and git writes ----------------------------------------------------------
+
+gh_read() { gh api --paginate "$@"; }
+
+gh_write() {
+	if [[ $BR_DRY_RUN == 1 ]]; then
+		printf 'dry-run: gh api %s\n' "$*" >&2
+		printf '{}\n'
+		return 0
+	fi
+	gh api "$@"
+}
+
+git_push() {
+	if [[ $BR_DRY_RUN == 1 ]]; then
+		printf 'dry-run: git push %s\n' "$*" >&2
+		return 0
+	fi
+	git push --quiet "$@"
+}
+
+# All issues and pull requests with the label, one JSON object per line:
+# {number, title, state, state_reason, pr, body}.
+ITEMS=""
+load_items() {
+	ITEMS=$(gh_read "repos/$GH_REPO/issues?labels=$LABEL&state=all&per_page=100" |
+		jq -c '.[] | {number, title, state, state_reason, pr: (.pull_request != null), body: (.body // "")}')
+}
+
+# Items whose title names <tag>: "upstream-rebase: <tag>" or "... <tag>: ...".
+items_for() {
+	local tag=$1
+	[[ -n $ITEMS ]] || return 0
+	jq -c --arg t "$tag" 'select(.title == "upstream-rebase: \($t)" or (.title | startswith("upstream-rebase: \($t): ")))' <<<"$ITEMS"
+}
+
+manifest_from_body() {
+	awk -v b="$MARK_BEGIN" -v e="$MARK_END" '$0 == b {f = 1; next} f && $0 == e {exit} f {print}'
+}
+
+# --- setup ------------------------------------------------------------------------
+
+setup_work() {
+	if [[ ! -d $BR_WORK/.git ]]; then
+		git init --quiet "$BR_WORK"
+		git -C "$BR_WORK" remote add origin "$BR_ORIGIN_URL"
+		git -C "$BR_WORK" remote add upstream "$BR_UPSTREAM_URL"
+	fi
+	cd "$BR_WORK"
+	if [[ -n ${GH_TOKEN:-} ]]; then
+		# shellcheck disable=SC2016 # expanded by git's credential helper shell
+		git config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+	fi
+	git config user.name "github-actions[bot]"
+	git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+	git fetch --quiet --no-tags upstream '+refs/tags/*:refs/upstream-all/*'
+	git fetch --quiet --no-tags --prune origin '+refs/heads/*-jethome:refs/remotes/origin/*-jethome'
+	"$BR" fetch-pins
+}
+
+check_labels() {
+	local have l
+	have=$(gh_read "repos/$GH_REPO/labels?per_page=100" | jq -r '.[].name')
+	for l in "$LABEL" security; do
+		grep -qx "$l" <<<"$have" || br_die "label $l is missing in $GH_REPO"
+	done
+}
+
+# --- reconciliation (§4 "Сверка тегов") ------------------------------------------
+
+open_issue() {
+	local title=$1 body=$2 labels=$3 args=() l
+	IFS=, read -r -a ls <<<"$labels"
+	for l in "${ls[@]}"; do args+=(-f "labels[]=$l"); done
+	gh_write "repos/$GH_REPO/issues" -f "title=$title" -f "body=$body" "${args[@]}" >/dev/null
+	br_log "issue: $title"
+}
+
+# True if a pin tag of <tag> points at <commit>.
+pinned() {
+	local tag=$1 commit=$2 name
+	while read -r name; do
+		[[ $(git rev-parse "$name^{commit}") == "$commit" ]] && return 0
+	done < <(git tag -l "$tag-jethome-*")
+	return 1
+}
+
+reconcile_one() {
+	local tag=$1 tip base items open pr num msha draft closed
+	tip=$(git rev-parse "refs/remotes/origin/$tag-jethome")
+	pinned "$tag" "$tip" && return 0
+	items=$(items_for "$tag")
+	open=$(jq -c 'select(.state == "open")' <<<"$items")
+	[[ -z $open ]] || return 0
+	git fetch --quiet --no-tags upstream "+refs/tags/$tag:refs/upstream-tags/$tag"
+	base=$(git rev-parse "refs/upstream-tags/$tag^{commit}")
+	draft=$(mktemp)
+	if [[ $tip == "$base" ]]; then
+		closed=$(jq -c 'select(.pr | not) | select(.title == "upstream-rebase: '"$tag"'")' <<<"$items" | tail -n1)
+		if [[ -z $items ]]; then
+			return 0 # unfinished bot transfer: candidate discovery redoes it
+		fi
+		if [[ -n $closed ]] && [[ $(jq -r .state_reason <<<"$closed") == completed ]] &&
+			jq -r .body <<<"$closed" | grep -qxF "$MARK_BEGIN"; then
+			jq -r .body <<<"$closed" | manifest_from_body >"$draft"
+			pin_tag "$tag" "$draft"
+		fi
+		return 0
+	fi
+	while read -r pr; do
+		[[ -n $pr ]] || continue
+		num=$(jq -r .number <<<"$pr")
+		msha=$(gh_read "repos/$GH_REPO/pulls/$num" | jq -r 'select(.merged) | .merge_commit_sha // empty')
+		if [[ $msha == "$tip" ]]; then
+			git fetch --quiet --no-tags origin "+refs/pull/$num/head:refs/br/pr-$num"
+			jq -r .body <<<"$pr" | manifest_from_body >"$draft"
+			pin_tag "$tag" "$draft"
+			return 0
+		fi
+	done < <(jq -c 'select(.pr)' <<<"$items")
+	open_issue "upstream-rebase: $tag: непринятое состояние ветки" \
+		"Вершина \`$tag-jethome\` (\`$tip\`) не помечена тегом \`$tag-jethome-<N>\` и не совпадает ни с upstream-тегом, ни с результатом слитого PR переноса. Если это ручная правка серии — принять её командой \`scripts/br-rebase.sh pin $tag\` (план 0001, §3 п. 2)." \
+		"$LABEL"
+}
+
+pin_tag() {
+	local tag=$1 draft=$2
+	local args=(pin "$tag" --draft "$draft")
+	[[ $BR_DRY_RUN == 1 ]] || args+=(--push)
+	if ! "$BR" "${args[@]}"; then
+		open_issue "upstream-rebase: $tag: тег не поставлен" \
+			"\`scripts/br-rebase.sh pin $tag\` не построил манифест по коммитам ветки \`$tag-jethome\`; вывод — в журнале прогона." "$LABEL"
+	fi
+}
+
+reconcile() {
+	local ref tag
+	while read -r ref; do
+		tag=${ref#refs/remotes/origin/}
+		tag=${tag%-jethome}
+		br_is_final_tag "$tag" || continue
+		reconcile_one "$tag"
+	done < <(git for-each-ref --format='%(refname)' 'refs/remotes/origin/*-jethome')
+}
+
+# --- candidates (§4 step 2) ------------------------------------------------------
+
+candidates() {
+	local min_date min_end extra now age_days tag tdate
+	min_date=$(br_conf "$BR_CONF" min_tag_date) || br_die "no min_tag_date in $BR_CONF"
+	min_end=$(date -u -d "$min_date" +%s 2>/dev/null || date -u -j -f '%Y-%m-%d %H:%M:%S' "$min_date 00:00:00" +%s)
+	extra=" $(br_conf "$BR_CONF" extra_tags || true) "
+	age_days=$(br_conf "$BR_CONF" min_age_days || printf '7')
+	now=${BR_NOW:-$(date +%s)}
+	while read -r tag tdate; do
+		tag=${tag#refs/upstream-all/}
+		br_is_final_tag "$tag" || continue
+		if ((tdate < min_end)) && [[ $extra != *" $tag "* ]]; then continue; fi
+		((now - tdate >= age_days * 86400)) || continue
+		[[ -z $(git tag -l "$tag-jethome-*") ]] || continue
+		[[ -z $(items_for "$tag") ]] || continue
+		printf '%s\n' "$tag"
+	done < <(git for-each-ref --format='%(refname) %(creatordate:unix)' 'refs/upstream-all/*')
+}
+
+# --- transfer (§4 steps 3–9) -----------------------------------------------------
+
+check_package() {
+	local tag=$1 wt files out rc=0
+	wt=$(mktemp -d)
+	git worktree add --quiet --detach "$wt" "rebase/$tag-jethome"
+	mapfile -t files < <(git -C "$wt" diff --name-only "refs/upstream-tags/$tag^{commit}" HEAD -- package/ |
+		while read -r f; do [[ -e $wt/$f ]] && printf '%s\n' "$f"; done)
+	if ((${#files[@]} == 0)); then
+		out="нет файлов package/"
+	else
+		out=$(cd "$wt" && ./utils/check-package "${files[@]}" 2>&1) || rc=$?
+	fi
+	git worktree remove --force "$wt"
+	printf '%s\n' "$out"
+	return "$rc"
+}
+
+push_tag_branch() {
+	local tag=$1 base remote
+	base=$(git rev-parse "refs/upstream-tags/$tag^{commit}")
+	remote=$(git rev-parse --verify --quiet "refs/remotes/origin/$tag-jethome" || true)
+	if [[ -z $remote ]]; then
+		git_push origin "$base:refs/heads/$tag-jethome"
+	elif [[ $remote != "$base" ]]; then
+		return 1
+	fi
+}
+
+transfer() {
+	local tag=$1 verify sig existing status out src tdate labels warn check crc=0 head old body
+	out=$PWD/br-out/$tag
+	mkdir -p "$PWD/br-out"
+	if ! verify=$("$BR" verify-tag "$tag" 2>"$out.err"); then
+		open_issue "upstream-rebase: $tag: проверка тега не пройдена" \
+			"$(printf 'Тег `%s` upstream не прошёл проверку (ref, объект, имя, дата):\n\n```\n%s\n```' "$tag" "$(cat "$out.err")")" \
+			"$LABEL,security"
+		return 0
+	fi
+	sig=$(sed -n 's/^signature //p' <<<"$verify")
+	existing=$(sed -n 's/^existing //p' <<<"$verify")
+	labels=$LABEL
+	warn=""
+	if [[ $sig != good ]]; then
+		if [[ $existing == yes ]]; then
+			warn="Подпись: $sig; тег существовал на 2026-12-06 и принимается как есть."
+		else
+			labels="$LABEL,security"
+			warn="**Подпись: $sig. Новый тег: автопринятия нет, проверить подпись вручную до слияния.**"
+		fi
+	fi
+	BR_OUT=$out "$BR" rebase "$tag"
+	status=$(cat "$out/status")
+	src=$(cat "$out/source")
+	tdate=$(git for-each-ref --format='%(taggerdate:short)' "refs/upstream-tags/$tag")
+	body=$(printf 'Перенос серии JetHome на upstream-тег `%s` (%s), источник серии — `%s`.\n\n- Подпись тега: %s\n- CHANGES: https://gitlab.com/buildroot.org/buildroot/-/blob/%s/CHANGES\n%s' \
+		"$tag" "$tdate" "$src" "$sig" "$tag" "${warn:+$'\n'$warn$'\n'}")
+	case $status in
+	conflict)
+		open_issue "upstream-rebase: $tag" \
+			"$(printf '%s\nКонфликт переноса, ветка `%s-jethome` не создана:\n\n```\n%s\n```\n\nПовтор локально: `scripts/br-rebase.sh verify-tag %s && scripts/br-rebase.sh rebase %s`.' \
+				"$body" "$tag" "$(cat "$out/conflict")" "$tag" "$tag")" "$labels"
+		;;
+	empty)
+		if ! push_tag_branch "$tag"; then
+			open_issue "upstream-rebase: $tag: ветка уже есть" "\`$tag-jethome\` в origin стоит не на upstream-теге; перенос не сделан." "$labels"
+			return 0
+		fi
+		open_issue "upstream-rebase: $tag" \
+			"$(printf '%s\nСерия пуста: все коммиты JetHome уже в upstream. Закрыть issue как выполненную — принять пустую серию.\n\n%s\n%s\n%s' \
+				"$body" "$MARK_BEGIN" "$(cat "$out/manifest.draft")" "$MARK_END")" "$labels"
+		;;
+	applied)
+		check=$(check_package "$tag") || crc=$?
+		if ! push_tag_branch "$tag"; then
+			open_issue "upstream-rebase: $tag: ветка уже есть" "\`$tag-jethome\` в origin стоит не на upstream-теге; перенос не сделан." "$labels"
+			return 0
+		fi
+		head=$(git rev-parse "rebase/$tag-jethome")
+		old=$(git ls-remote origin "refs/heads/rebase/$tag-jethome" | awk '{print $1}')
+		git_push --force-with-lease="refs/heads/rebase/$tag-jethome:$old" origin "$head:refs/heads/rebase/$tag-jethome"
+		gh_write "repos/$GH_REPO/statuses/$head" -f state="$( ((crc == 0)) && echo success || echo failure)" \
+			-f context=check-package -f description="utils/check-package по файлам серии" >/dev/null
+		local pr
+		pr=$(gh_write "repos/$GH_REPO/pulls" -f title="upstream-rebase: $tag" -f head="rebase/$tag-jethome" \
+			-f base="$tag-jethome" -f body="$(printf '%s\n- check-package: %s\n\n```\n%s\n```\n\nСлияние — rebase-merge; тег `%s-jethome-<N>` ставит следующий прогон.\n\n%s\n%s\n%s' \
+				"$body" "$( ((crc == 0)) && echo ok || echo ошибки)" "$check" "$tag" "$MARK_BEGIN" "$(cat "$out/manifest.draft")" "$MARK_END")" |
+			jq -r '.number // empty')
+		if [[ -n $pr ]]; then
+			local la=() l
+			IFS=, read -r -a ls <<<"$labels"
+			for l in "${ls[@]}"; do la+=(-f "labels[]=$l"); done
+			gh_write "repos/$GH_REPO/issues/$pr/labels" "${la[@]}" >/dev/null
+		fi
+		br_log "pull request: upstream-rebase: $tag"
+		;;
+	*) br_die "$tag: unknown status $status" ;;
+	esac
+}
+
+main() {
+	local only=${1:-} tag
+	setup_work
+	check_labels
+	load_items
+	reconcile
+	load_items
+	while read -r tag; do
+		[[ -n $tag ]] || continue
+		[[ -z $only || $tag == "$only" ]] || continue
+		br_log "candidate: $tag"
+		transfer "$tag"
+	done < <(candidates)
+}
+
+main "$@"

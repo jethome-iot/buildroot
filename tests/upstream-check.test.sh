@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Tests of scripts/upstream-check.sh on the fixture with a fake gh.
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+t_fixture
+trap t_cleanup EXIT
+
+export FAKE_GH="$T_ROOT/fake-gh"
+mkdir "$FAKE_GH"
+export PATH="$TESTS_DIR/fake-gh:$PATH"
+export GH_REPO=jethome-iot/buildroot
+export BR_WORK="$T_ROOT/check"
+export BR_ORIGIN_URL="$T_ROOT/origin.git"
+export BR_UPSTREAM_URL="$T_ROOT/upstream"
+unset GH_TOKEN
+printf 'min_tag_date=2026-01-01\n' >>"$BR_CONF"
+CHECK="$TOOLS/scripts/upstream-check.sh"
+origin() { git -C "$T_ROOT/origin.git" "$@"; }
+
+# --- first run: transfers ------------------------------------------------------------
+
+t_run "first run" 0 "$CHECK"
+log=$(cat "$FAKE_GH/log")
+t_match "2026.02.1: pull request" "$log" $'POST repos/jethome-iot/buildroot/pulls\n  title=upstream-rebase: 2026.02.1\n  head=rebase/2026.02.1-jethome\n  base=2026.02.1-jethome'
+t_match "2026.02.1: check-package status" "$log" "POST repos/jethome-iot/buildroot/statuses/[0-9a-f]{40}"
+t_match "2026.05: conflict issue" "$log" $'POST repos/jethome-iot/buildroot/issues\n  title=upstream-rebase: 2026.05\n'
+t_match "2026.02.3: unlisted key gets the security label" "$log" \
+	$'title=upstream-rebase: 2026.02.3\n[^P]*POST repos/jethome-iot/buildroot/issues/[0-9]+/labels\n  labels\\[\\]=upstream-rebase\n  labels\\[\\]=security'
+t_match "2026.02.4: lightweight tag gets a security issue" "$log" \
+	$'title=upstream-rebase: 2026.02.4: проверка тега не пройдена\n[^P]*labels\\[\\]=security'
+t_eq "2026.02.1-jethome on the upstream tag" "$(origin rev-parse refs/heads/2026.02.1-jethome)" \
+	"$(git -C "$T_ROOT/upstream" rev-parse '2026.02.1^{commit}')"
+t_eq "rebase branch carries two commits" \
+	"$(origin rev-list --count refs/heads/2026.02.1-jethome..refs/heads/rebase/2026.02.1-jethome)" "2"
+t_eq "2026.05: no branch on conflict" "$(origin rev-parse --verify --quiet refs/heads/2026.05-jethome || echo none)" "none"
+
+# --- second run: candidates with items are skipped ------------------------------------
+
+items() {
+	jq -n --argjson pr "$1" --arg body "$2" '[
+		{number: 101, title: "upstream-rebase: 2026.02.1", state: "closed", state_reason: null,
+		 pull_request: (if $pr then {} else null end), body: $body},
+		{number: 102, title: "upstream-rebase: 2026.05", state: "open", pull_request: null, body: ""},
+		{number: 103, title: "upstream-rebase: 2026.02", state: "open", pull_request: {}, body: ""},
+		{number: 104, title: "upstream-rebase: 2026.02.2", state: "open", pull_request: {}, body: ""},
+		{number: 105, title: "upstream-rebase: 2026.02.3", state: "open", pull_request: {}, body: ""},
+		{number: 106, title: "upstream-rebase: 2026.02.4: проверка тега не пройдена", state: "open", pull_request: null, body: ""}
+	]'
+}
+
+# Merge the 2026.02.1 pull request with new commits, as rebase-merge does.
+draft=$(cat "$BR_WORK/br-out/2026.02.1/manifest.draft")
+body=$(printf 'text\n\n<!-- br-manifest\n%s\n-->\n' "$draft")
+items true "$body" >"$FAKE_GH/items.json"
+sim="$T_ROOT/sim"
+git -C "$BR_WORK" worktree add -q --detach "$sim" 'refs/upstream-tags/2026.02.1^{commit}'
+GIT_COMMITTER_DATE="@$((T_EPOCH + 9000)) +0000" git -C "$sim" cherry-pick \
+	"$(git -C "$BR_WORK" rev-parse rebase/2026.02.1-jethome~1)" "$(git -C "$BR_WORK" rev-parse rebase/2026.02.1-jethome)" >/dev/null
+merged=$(git -C "$sim" rev-parse HEAD)
+git -C "$BR_WORK" worktree remove --force "$sim"
+git -C "$BR_WORK" push -q origin "$merged:refs/heads/2026.02.1-jethome" \
+	"$(git -C "$BR_WORK" rev-parse rebase/2026.02.1-jethome):refs/pull/101/head"
+printf '{"merged": true, "merge_commit_sha": "%s"}\n' "$merged" >"$FAKE_GH/pull-101.json"
+: >"$FAKE_GH/log"
+
+t_run "second run pins the merged pull request" 0 "$CHECK"
+t_eq "pin tag pushed" "$(origin rev-parse '2026.02.1-jethome-1^{commit}')" "$merged"
+t_eq "no new transfers" "$(grep -c '^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
+
+# --- third run: a direct push is not accepted -----------------------------------------
+
+git -C "$BR_WORK" push -q --force-with-lease="refs/heads/2026.02.1-jethome:$merged" origin "$merged~1:refs/heads/2026.02.1-jethome"
+: >"$FAKE_GH/log"
+t_run "third run" 0 "$CHECK"
+t_match "direct push: unaccepted-state issue" "$(cat "$FAKE_GH/log")" \
+	"title=upstream-rebase: 2026.02.1: непринятое состояние ветки"
+t_eq "direct push: no new pin tag" "$(origin tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "1"
+
+# --- empty series accepted through a completed issue ----------------------------------
+
+git -C "$BR_WORK" push -q origin "$(git -C "$T_ROOT/upstream" rev-parse '2026.02.2^{commit}'):refs/heads/2026.02.2-jethome" 2>/dev/null || true
+jq --arg body "$(printf 'x\n<!-- br-manifest\nupstream %s\n-->\n' "$T_J1")" \
+	'map(if .number == 104 then .state = "closed" | .state_reason = "completed" | .pull_request = null | .body = $body else . end)' \
+	"$FAKE_GH/items.json" >"$FAKE_GH/items.new" && mv "$FAKE_GH/items.new" "$FAKE_GH/items.json"
+: >"$FAKE_GH/log"
+t_run "fourth run accepts the empty series" 0 "$CHECK"
+t_eq "empty series pinned on the upstream tag" "$(origin rev-parse '2026.02.2-jethome-1^{commit}')" \
+	"$(git -C "$T_ROOT/upstream" rev-parse '2026.02.2^{commit}')"
+
+t_done
