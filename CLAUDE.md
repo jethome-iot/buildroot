@@ -25,6 +25,24 @@ upstream — план `docs/plans/0001-fork-maintenance.md`.
 - Старые ветки `2022.08.x-jethome` … `2026.02.x-jethome`, копии upstream `2022.08.x`, `2023.05.x`,
   `2023.11.x` и `task/57-…` не меняются и не удаляются.
 
+## Устройство и команды
+
+- `scripts/br-rebase.sh` — перенос серии, запускается в рабочем репозитории Buildroot с remote
+  `origin` (форк) и `upstream`: `verify-tag <тег>`, `rebase <тег>`, `pin <тег> [--draft <файл>]
+  [--push]`, `source`, `manifest`, `fetch-pins`, `check-gpg-status`. Ручная правка серии
+  принимается так: `verify-tag <тег>`, затем `pin <тег> --push` (с `--draft`, если менялись и
+  содержимое, и тема патча или патч снят как `superseded`).
+- `scripts/upstream-check.sh` — суточная проверка: сверка тегов, кандидаты, перенос, PR и issue;
+  `BR_DRY_RUN=1` — без push и записи в GitHub. Запускает workflow `upstream-check`
+  (`workflow_dispatch`: тег и `dry_run`).
+- `tracking.conf` — нижняя граница кандидатов, `trusted_until`, источник bootstrap.
+- `keys/*.asc` и `keys/fingerprints` — ключи релиз-менеджеров upstream; новый ключ — отдельным PR
+  с источником и тегом upstream, чей `VALIDSIG` он даёт.
+- `make check` — shellcheck, actionlint и тесты `tests/*.test.sh` на фикстуре; то же гоняет CI
+  (`ci.yml`). Инструменты для CI — `scripts/install-tools.sh` (версии и SHA256 закреплены).
+- Метки `upstream-rebase` и `security` должны быть в репозитории: без них
+  `upstream-check.sh` останавливается.
+
 ## Потребители
 
 - `jethome-iot/buildroot-jhos` — сабмодуль `buildroot`.
