@@ -1,0 +1,14 @@
+# Primary key fingerprints of upstream Buildroot release managers.
+# Keys: keys/*.asc, fetched 2026-12-06 from keyserver.ubuntu.com
+# (pks/lookup?op=get&search=0x<fingerprint>). Each fingerprint matches the
+# VALIDSIG primary fingerprint of upstream tags named below.
+#
+# Arnout Vandecappelle <arnout@rnout.be>, rsa4096, expires 2032-04-26;
+# bugfix releases (2025.02.20, 2026.02.3, 2026.08.2).
+18C7DF2819C1733D822D599EA500D6EE9CB0E540
+# Peter Korsgaard <peter@korsgaard.com>, rsa4096, published copies expired
+# 2024-05-20; YYYY.MM releases (2025.02, 2025.11, 2026.02 ... 2026.11).
+F0A589A56CFE2C6D68E9471AED04E0FBE016E856
+# Peter Korsgaard <jacmet@uclibc.org>, dsa1024; 2025.05, 2025.08 and the
+# release tarball signatures on buildroot.org.
+AB07D806D2CE741FB886EE50B025BA8B59C36319
