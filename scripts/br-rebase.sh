@@ -355,12 +355,19 @@ cmd_rebase() {
 	if [[ $status == applied ]] && [[ $tip == "$(git rev-parse "refs/upstream-tags/$tag^{commit}")" ]]; then
 		status=empty
 	fi
-	# A conflict leaves no branches (plan §4 step 7).
-	if [[ $status != conflict ]]; then
+	# A conflict leaves no branches (plan §4 step 7), and only an applied
+	# series leaves a rebase branch: drop what an earlier run left. The local
+	# <tag>-jethome is on the bare upstream tag here (checked above), so it
+	# holds no work.
+	if [[ $status == conflict ]]; then
+		git update-ref -d "refs/heads/$tag-jethome" 2>/dev/null || true
+	else
 		git update-ref "refs/heads/$tag-jethome" "refs/upstream-tags/$tag^{commit}"
 	fi
 	if [[ $status == applied ]]; then
 		git update-ref "refs/heads/rebase/$tag-jethome" "$tip"
+	else
+		git update-ref -d "refs/heads/rebase/$tag-jethome" 2>/dev/null || true
 	fi
 	printf '%s\n' "$status" >"$out/status"
 	br_log "$tag: $status (source $src)"

@@ -109,6 +109,11 @@ t_match "rebase 2026.05: conflicting commit and file" "$(cat br-out/2026.05/conf
 	"^commit $T_J2 package/b: bump to version 2"$'\n'"file package/b.mk$"
 t_eq "rebase 2026.05: no target branch" \
 	"$(git rev-parse --verify --quiet refs/heads/2026.05-jethome || echo none)" "none"
+git update-ref refs/heads/rebase/2026.05-jethome "$T_BASE"
+git update-ref refs/heads/2026.05-jethome 'refs/upstream-tags/2026.05^{commit}'
+t_run "rebase 2026.05 again with stale branches" 0 "$BR" rebase 2026.05
+t_eq "rebase 2026.05: stale target branch removed" \
+	"$(git rev-parse --verify --quiet refs/heads/2026.05-jethome || echo none)" "none"
 t_eq "rebase 2026.05: no rebase branch" \
 	"$(git rev-parse --verify --quiet rebase/2026.05-jethome || echo none)" "none"
 
