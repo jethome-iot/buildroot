@@ -316,6 +316,11 @@ br_build_manifest() {
 		dsubj[$sha]=$(git log -1 --format=%s "$sha")
 	done <"$draft"
 	base=$(git rev-parse "refs/upstream-tags/$tag^{commit}")
+	git merge-base --is-ancestor "$base" "$tip" || br_die "$tip does not contain $tag"
+	# A merge commit may carry conflict resolutions that a manifest of
+	# non-merge commits would lose: the series must be linear.
+	[[ -z $(git rev-list --merges "$base..$tip") ]] ||
+		br_die "$tag..$tip has merge commits: the series must be linear (rebase-merge)"
 	local revs
 	revs=$(git rev-list --reverse --no-merges "$base..$tip")
 	[[ -z $revs ]] || mapfile -t commits <<<"$revs"

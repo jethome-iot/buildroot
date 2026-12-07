@@ -168,7 +168,10 @@ reconcile_one() {
 	while read -r pr; do
 		[[ -n $pr ]] || continue
 		num=$(jq -r .number <<<"$pr")
-		msha=$(gh_read "repos/$GH_REPO/pulls/$num" | jq -r 'select(.merged) | .merge_commit_sha // empty')
+		# Only a merged transfer PR of this repository, rebase/<tag>-jethome
+		# into <tag>-jethome, accepts the tip.
+		msha=$(gh_read "repos/$GH_REPO/pulls/$num" | jq -r --arg r "$GH_REPO" --arg h "rebase/$tag-jethome" --arg b "$tag-jethome" \
+			'select(.merged and .head.repo.full_name == $r and .head.ref == $h and .base.ref == $b) | .merge_commit_sha // empty')
 		if [[ $msha == "$tip" ]]; then
 			git fetch --quiet --no-tags origin "+refs/pull/$num/head:refs/br/pr-$num"
 			if jq -r .body <<<"$pr" | manifest_from_body >"$draft"; then

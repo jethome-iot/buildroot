@@ -68,7 +68,11 @@ merged=$(git -C "$sim" rev-parse HEAD)
 git -C "$BR_WORK" worktree remove --force "$sim"
 git -C "$BR_WORK" push -q origin "$merged:refs/heads/2026.02.1-jethome" \
 	"$(git -C "$BR_WORK" rev-parse rebase/2026.02.1-jethome):refs/pull/101/head"
-printf '{"merged": true, "merge_commit_sha": "%s"}\n' "$merged" >"$FAKE_GH/pull-101.json"
+pull101() {
+	jq -n --arg sha "$merged" --arg head "$1" --arg base "$2" \
+		'{merged: true, merge_commit_sha: $sha, head: {ref: $head, repo: {full_name: "jethome-iot/buildroot"}}, base: {ref: $base}}'
+}
+pull101 rebase/2026.02.1-jethome 2026.02.1-jethome >"$FAKE_GH/pull-101.json"
 : >"$FAKE_GH/log"
 
 t_run "dry run" 0 env BR_DRY_RUN=1 "$CHECK"
@@ -78,6 +82,13 @@ t_eq "dry run: no GitHub writes" "$(wc -l <"$FAKE_GH/log" | tr -d ' ')" "0"
 
 cp "$FAKE_GH/items.json" "$FAKE_GH/items.saved"
 jq 'map(if .number == 101 then .body = "no manifest here" else . end)' "$FAKE_GH/items.saved" >"$FAKE_GH/items.json"
+pull101 feature/other jethome >"$FAKE_GH/pull-101.json"
+t_run "run with a pull request merged into another branch" 0 "$CHECK"
+t_match "foreign pull request: unaccepted-state issue" "$(cat "$FAKE_GH/log")" \
+	"title=upstream-rebase: 2026.02.1: непринятое состояние ветки"
+t_eq "foreign pull request: no pin tag" "$(origin tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "0"
+pull101 rebase/2026.02.1-jethome 2026.02.1-jethome >"$FAKE_GH/pull-101.json"
+: >"$FAKE_GH/log"
 t_run "run with a manifest-less merged pull request" 0 "$CHECK"
 t_match "manifest missing: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.1: тег не поставлен"
 t_eq "manifest missing: no pin tag" "$(origin tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "0"

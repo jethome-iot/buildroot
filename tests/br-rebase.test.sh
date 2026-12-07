@@ -162,6 +162,18 @@ git push -q origin refs/tags/2026.02.1-jethome-50
 t_eq "source: a lightweight pin is never a source" "$("$BR" source 2026.02.3)" "pin $sup"
 t_run "manifest: a lightweight pin is fatal" 1 "$BR" manifest 2026.02.1-jethome-50
 
+# A merge commit in the series is refused.
+mw="$T_ROOT/mw"
+git worktree add -q --detach "$mw" "$merged~1"
+GIT_COMMITTER_DATE="@$((T_EPOCH + 9500)) +0000" git -C "$mw" merge -q --no-ff --no-edit "$merged" >/dev/null
+mtip=$(git -C "$mw" rev-parse HEAD)
+git worktree remove --force "$mw"
+git push -q --force-with-lease="refs/heads/2026.02.1-jethome:$(git ls-remote origin refs/heads/2026.02.1-jethome | awk '{print $1}')" \
+	origin "$mtip:refs/heads/2026.02.1-jethome"
+t_eq "fixture: merge commit in the series" "$(git rev-list --merges --count "refs/upstream-tags/2026.02.1..$mtip")" "1"
+t_run "pin: a series with a merge commit is fatal" 1 "$BR" pin 2026.02.1 --draft "$draft"
+t_match "pin: merge commit named" "$T_OUT" "must be linear"
+
 t_run "source: unreachable origin is fatal, not bootstrap" '!' env BR_ORIGIN="$T_ROOT/missing.git" "$BR" source 2026.02.3
 t_run "rebase: superseded tag fetch failure is fatal" '!' env BR_UPSTREAM="$T_ROOT/missing" "$BR" rebase 2026.02.2
 
