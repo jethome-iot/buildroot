@@ -256,6 +256,11 @@ printf 'applied %s\nsuperseded 2027.02 %s\n' "$(git rev-parse "$merged~1")" "$T_
 t_run "pin: a superseded tag missing upstream is fatal" 1 "$BR" pin 2026.02.1 --draft "$T_ROOT/notag.draft"
 t_match "pin: missing tag named" "$T_OUT" "no tag 2027.02 in"
 
+local_only=$(git commit-tree -p "$merged" -m "local only" "$(git rev-parse "$merged^{tree}")")
+printf 'applied %s\nupstream %s\n' "$(git rev-parse "$merged~1")" "$local_only" >"$T_ROOT/local.draft"
+t_run "pin: an unpublished upstream commit is fatal" 1 "$BR" pin 2026.02.1 --draft "$T_ROOT/local.draft"
+t_match "pin: unpublished commit named" "$T_OUT" "commit $local_only is not reachable"
+
 # A published pin of the target tag itself is a source candidate.
 t_eq "source: the target's own pin" "$("$BR" source 2026.02.1)" "pin $sup"
 

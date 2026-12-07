@@ -394,21 +394,51 @@ br_check_draft() {
 }
 
 # Every commit a draft names must exist here, and every superseded tag
-# must exist upstream: a later transfer replays or fetches them.
+# must exist upstream: a later transfer replays or fetches them. Commits of
+# upstream and superseded entries are not on the branch being pinned, so a
+# fresh work repository finds them only through a published pin tag or the
+# bootstrap branch on origin: they must be reachable from one of these.
 br_check_draft_refs() {
-	local kind a b bad=0
+	local kind a b bad=0 pins name branch
+	local published=()
+	pins=$(br_pins)
+	while read -r _ _ name; do
+		[[ -n $name ]] && published+=("refs/tags/$name^{commit}")
+	done <<<"$pins"
+	if branch=$(br_conf "$BR_CONF" bootstrap_branch) &&
+		git fetch --quiet --no-tags "$BR_ORIGIN" "+refs/heads/$branch:refs/br/bootstrap" 2>/dev/null; then
+		published+=(refs/br/bootstrap)
+	fi
 	while read -r kind a b; do
 		case $kind in
-		applied | upstream)
+		applied)
 			git cat-file -e "$a^{commit}" 2>/dev/null || { br_log "unknown commit $a"; bad=1; }
 			;;
+		upstream)
+			br_published "$a" "${published[@]}" || bad=1
+			;;
 		superseded)
-			git cat-file -e "$b^{commit}" 2>/dev/null || { br_log "unknown commit $b"; bad=1; }
+			br_published "$b" "${published[@]}" || bad=1
 			[[ -n $(git ls-remote "$BR_UPSTREAM" "refs/tags/$a") ]] || { br_log "no tag $a in $BR_UPSTREAM"; bad=1; }
 			;;
 		esac
 	done <"$1"
 	return "$bad"
+}
+
+# br_published <sha> <ref>...: <sha> is a commit reachable from a ref.
+br_published() {
+	local sha=$1 ref
+	shift
+	if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
+		br_log "unknown commit $sha"
+		return 1
+	fi
+	for ref in "$@"; do
+		git merge-base --is-ancestor "$sha" "$ref" 2>/dev/null && return 0
+	done
+	br_log "commit $sha is not reachable from a published pin tag or the bootstrap branch"
+	return 1
 }
 
 br_build_manifest() {
