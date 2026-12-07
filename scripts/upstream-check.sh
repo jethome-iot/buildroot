@@ -120,7 +120,7 @@ load_remote_pins() {
 
 remote_pins_of() {
 	local tag=$1
-	awk -v t="$tag" 'index($1, t "-jethome-") == 1 && substr($1, length(t) + 10) ~ /^[0-9]+$/' <<<"$REMOTE_PINS"
+	awk -v t="$tag" 'index($1, t "-jethome-") == 1 && substr($1, length(t) + 10) ~ /^[1-9][0-9]*$/' <<<"$REMOTE_PINS"
 }
 
 check_labels() {
@@ -227,19 +227,24 @@ reconcile() {
 
 # --- candidates (§4 step 2) ------------------------------------------------------
 
-# Final upstream tags in the tracked window: past min_tag_date or listed
-# in extra_tags. Prints "<tag> <tag date>".
+# Tracked final upstream tags: missing from the known_tags snapshot, or
+# listed in extra_tags. Prints "<tag> <tag date>".
 tracked_tags() {
-	local min_date min_end extra tag tdate list
-	min_date=$(br_conf "$BR_CONF" min_tag_date) || br_die "no min_tag_date in $BR_CONF"
-	min_end=$(date -u -d "$min_date" +%s 2>/dev/null || date -u -j -f '%Y-%m-%d %H:%M:%S' "$min_date 00:00:00" +%s)
+	local known_file extra tag tdate list
+	declare -A known=()
+	known_file=$(br_conf "$BR_CONF" known_tags) || br_die "no known_tags in $BR_CONF"
+	[[ $known_file == /* ]] || known_file=$(dirname "$BR_CONF")/$known_file
+	[[ -r $known_file ]] || br_die "cannot read $known_file"
+	while read -r tag; do
+		[[ -n $tag && $tag != '#'* ]] && known[$tag]=1
+	done <"$known_file"
 	extra=" $(br_conf "$BR_CONF" extra_tags || true) "
 	list=$(git for-each-ref --format='%(refname) %(creatordate:unix)' 'refs/upstream-all/*')
 	while read -r tag tdate; do
 		[[ -n $tag ]] || continue
 		tag=${tag#refs/upstream-all/}
 		br_is_final_tag "$tag" || continue
-		if ((tdate < min_end)) && [[ $extra != *" $tag "* ]]; then continue; fi
+		[[ -z ${known[$tag]:-} || $extra == *" $tag "* ]] || continue
 		printf '%s %s\n' "$tag" "$tdate"
 	done <<<"$list"
 }

@@ -38,8 +38,10 @@ upstream — план `docs/plans/0001-fork-maintenance.md`.
 - `scripts/upstream-check.sh` — суточная проверка: сверка тегов, кандидаты, перенос, PR и issue;
   `BR_DRY_RUN=1` — без push и записи в GitHub. Запускает workflow `upstream-check`
   (`workflow_dispatch`: тег и `dry_run`).
-- `tracking.conf` — нижняя граница кандидатов, `existing_tags` (теги, существовавшие на
-  2026-12-06, с OID), источник bootstrap.
+- `tracking.conf` — `known_tags` (снимок `known-tags`: финальные теги upstream на 2026-12-06,
+  они не отслеживаются), `extra_tags` (отслеживаются всё равно), `existing_tags` (теги,
+  существовавшие на 2026-12-06, с OID: подпись не обязательна), источник bootstrap. Снимок
+  `known-tags` не дополняется.
 - `keys/*.asc` и `keys/fingerprints` — ключи релиз-менеджеров upstream; новый ключ — отдельным PR
   с источником и тегом upstream, чей `VALIDSIG` он даёт.
 - `make check` — shellcheck, actionlint и тесты `tests/*.test.sh` на фикстуре; то же гоняет CI

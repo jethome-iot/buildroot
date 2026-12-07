@@ -40,7 +40,8 @@ BR_UPSTREAM=${BR_UPSTREAM:-upstream}
 BR_KEYS_DIR=${BR_KEYS_DIR:-$BR_TOOLS/keys}
 BR_CONF=${BR_CONF:-$BR_TOOLS/tracking.conf}
 
-PIN_RE='^([0-9]{4}\.[0-9]{2}(\.[0-9]+)?)-jethome-([0-9]+)$'
+# N starts at 1 and has no leading zero: bash arithmetic reads 08 as octal.
+PIN_RE='^([0-9]{4}\.[0-9]{2}(\.[0-9]+)?)-jethome-([1-9][0-9]*)$'
 
 br_now() { printf '%s\n' "${BR_NOW:-$(date +%s)}"; }
 

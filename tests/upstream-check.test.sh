@@ -15,7 +15,8 @@ export BR_WORK="$T_ROOT/check"
 export BR_ORIGIN_URL="$T_ROOT/origin.git"
 export BR_UPSTREAM_URL="$T_ROOT/upstream"
 unset GH_TOKEN
-printf 'min_tag_date=2026-01-01\n' >>"$BR_CONF"
+printf '# none\n' >"$T_ROOT/known-tags"
+printf 'known_tags=known-tags\n' >>"$BR_CONF"
 CHECK="$TOOLS/scripts/upstream-check.sh"
 origin() { git -C "$T_ROOT/origin.git" "$@"; }
 
@@ -165,5 +166,18 @@ t_run "rejected push does not stop the run" 0 "$CHECK" 2026.02.5
 t_match "rejected push: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.5: push не прошёл"
 t_eq "rejected push: no transfer issue or pull request" "$(grep -c -E '^  title=upstream-rebase: 2026.02.5$|^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
 rm "$T_ROOT/origin.git/hooks/pre-receive"
+
+# --- the tracked set comes from the known_tags snapshot, not tag dates ---------------
+
+git -C "$up" switch -q 2026.02.x
+t_write "$up" README "fix 11"
+t_commit "$up" "Fix eleven" $((T_EPOCH + 40)) -a
+t_tag "$up" 2026.02.11 "$T_KEY1" $((T_EPOCH + 50))
+printf '2026.02.11\n' >>"$T_ROOT/known-tags"
+t_run "dry run with a known tag" 0 env BR_DRY_RUN=1 "$CHECK"
+t_eq "known tag is not tracked" "$(grep -c 'mark-seen 2026.02.11' <<<"$T_OUT" || true)" "0"
+printf '# none\n' >"$T_ROOT/known-tags"
+t_run "dry run with a new, backdated tag" 0 env BR_DRY_RUN=1 "$CHECK"
+t_match "backdated new tag is tracked" "$T_OUT" "dry-run: br-rebase.sh mark-seen 2026.02.11"
 
 t_done

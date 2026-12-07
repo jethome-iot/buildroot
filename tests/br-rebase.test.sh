@@ -261,6 +261,11 @@ printf 'applied %s\nupstream %s\n' "$(git rev-parse "$merged~1")" "$local_only" 
 t_run "pin: an unpublished upstream commit is fatal" 1 "$BR" pin 2026.02.1 --draft "$T_ROOT/local.draft"
 t_match "pin: unpublished commit named" "$T_OUT" "commit $local_only is not reachable"
 
+git tag -a -m x 2026.02.1-jethome-08 "$merged"
+git push -q origin refs/tags/2026.02.1-jethome-08
+t_run "source: a zero-padded pin suffix is ignored, not an error" 0 "$BR" source 2026.02.1
+t_eq "source: zero-padded pin not chosen" "$T_OUT" "pin $sup"
+
 # A published pin of the target tag itself is a source candidate.
 t_eq "source: the target's own pin" "$("$BR" source 2026.02.1)" "pin $sup"
 
