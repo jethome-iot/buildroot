@@ -106,6 +106,7 @@ cmd_verify_tag() {
 	[[ $fetched == "$oid" ]] || br_die "$tag: fetched $fetched, ls-remote $oid"
 	ttype=$(git cat-file -t "$fetched")
 	[[ $ttype == tag ]] || br_die "$tag: not an annotated tag ($ttype)"
+	git rev-parse --verify --quiet "$fetched^{commit}" >/dev/null || br_die "$tag: does not point to a commit"
 	name=$(git cat-file -p "$fetched" | awk '/^tag / {print $2; exit}')
 	[[ $name == "$tag" ]] || br_die "$tag: tag object names $name"
 	tdate=$(git for-each-ref --format='%(taggerdate:unix)' "refs/upstream-tags/$tag")
@@ -177,7 +178,7 @@ cmd_source() {
 	declare -A maxn=()
 	pins=$(br_pins)
 	while read -r t n name; do
-		[[ -n $t && $t != "$target" ]] || continue
+		[[ -n $t ]] || continue
 		if [[ -z ${maxn[$t]:-} ]] || ((n > ${maxn[$t]})); then maxn[$t]=$n; fi
 	done <<<"$pins"
 	for t in "${!maxn[@]}"; do
@@ -211,9 +212,20 @@ cmd_manifest() {
 	fi
 	[[ $src =~ $PIN_RE ]] || br_die "$src is not a pin tag"
 	[[ $(git cat-file -t "refs/tags/$src") == tag ]] || br_die "$src is not an annotated tag"
-	git cat-file -p "refs/tags/$src" |
-		awk '/^-----BEGIN PGP/ {exit} f && /^(applied|upstream) [0-9a-f]+$/ {print; next}
-			f && /^superseded [0-9.]+ [0-9a-f]+$/ {print; next} /^Series:$/ {f = 1}'
+	# The message must hold a Series: block (it may be empty); every line
+	# after it must be a manifest entry, so a damaged manifest never reads
+	# as a shorter series.
+	git cat-file -p "refs/tags/$src" | awk -v src="$src" '
+		/^-----BEGIN PGP/ {exit}
+		f && /^$/ {next}
+		f && /^(applied|upstream) [0-9a-f]+$/ && length($2) == 40 {print; next}
+		f && /^superseded [0-9][0-9][0-9][0-9]\.[0-9][0-9](\.[0-9]+)? [0-9a-f]+$/ && length($3) == 40 {print; next}
+		f {printf "error: %s: bad manifest line: %s\n", src, $0 > "/dev/stderr"; bad = 1; exit}
+		/^Series:$/ {f = 1}
+		END {
+			if (!f && !bad) printf "error: %s: no Series: block\n", src > "/dev/stderr"
+			exit (bad || !f)
+		}'
 }
 
 # --- replay -------------------------------------------------------------------

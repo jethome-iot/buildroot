@@ -192,6 +192,24 @@ t_eq "fixture: merge commit in the series" "$(git rev-list --merges --count "ref
 t_run "pin: a series with a merge commit is fatal" 1 "$BR" pin 2026.02.1 --draft "$draft"
 t_match "pin: merge commit named" "$T_OUT" "must be linear"
 
+# Manifest validation: a pin without Series: or with a damaged line is fatal.
+git tag -a -m $'x\n\nUpstream: 2026.02.1' 2026.02.1-jethome-60 "$merged"
+t_run "manifest: no Series: block is fatal" 1 "$BR" manifest 2026.02.1-jethome-60
+git tag -a -m $'x\n\nSeries:\napplied '"$merged"$'\nappled deadbeef' 2026.02.1-jethome-61 "$merged"
+t_run "manifest: a damaged line is fatal" 1 "$BR" manifest 2026.02.1-jethome-61
+git tag -a -m $'x\n\nSeries:' 2026.02.1-jethome-62 "$merged"
+t_run "manifest: an empty Series: block is allowed" 0 "$BR" manifest 2026.02.1-jethome-62
+t_eq "manifest: empty" "$T_OUT" ""
+git tag -d 2026.02.1-jethome-60 2026.02.1-jethome-61 2026.02.1-jethome-62 >/dev/null
+
+# A published pin of the target tag itself is a source candidate.
+t_eq "source: the target's own pin" "$("$BR" source 2026.02.1)" "pin $sup"
+
+# An annotated tag on a tree is fatal in verify-tag.
+git -C "$T_ROOT/upstream" tag -a -m tree 2026.02.7 'HEAD^{tree}'
+t_run "verify-tag: a tag on a tree is fatal" 1 "$BR" verify-tag 2026.02.7
+t_match "verify-tag: not a commit" "$T_OUT" "does not point to a commit"
+
 t_run "source: unreachable origin is fatal, not bootstrap" '!' env BR_ORIGIN="$T_ROOT/missing.git" "$BR" source 2026.02.3
 t_run "rebase: superseded tag fetch failure is fatal" '!' env BR_UPSTREAM="$T_ROOT/missing" "$BR" rebase 2026.02.2
 
