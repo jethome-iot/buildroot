@@ -65,8 +65,10 @@ br_check_gpg_status() {
 		printf 'no GOODSIG/VALIDSIG\n'
 		return 1
 	fi
-	# VALIDSIG <fpr> <date> <ts> <exp> <ver> <res> <pk-algo> <hash> <class> <primary-fpr>
-	fpr=$(awk '{print $NF}' <<<"$line")
+	# VALIDSIG <fpr> <date> <ts> <exp> <ver> <res> <pk-algo> <hash> <class> [<primary-fpr>]
+	# The primary key fingerprint (field 12) is optional; without it, use the
+	# signing key fingerprint, which a subkey signature then fails to match.
+	fpr=$(awk '{print (NF >= 12 ? $12 : $3)}' <<<"$line")
 	if ! awk -v f="$fpr" '!/^#/ && $1 == f {found = 1} END {exit !found}' "$fprfile"; then
 		printf 'key %s not listed\n' "$fpr"
 		return 1

@@ -20,6 +20,10 @@ t_run "gpg status: REVKEYSIG with GOODSIG is rejected" 1 "$BR" check-gpg-status 
 	<<<"$(printf '%s\n[GNUPG:] REVKEYSIG X Y\n' "$good")"
 t_run "gpg status: unlisted key is rejected" 1 "$BR" check-gpg-status \
 	<<<"$(printf '[GNUPG:] GOODSIG X Y\n[GNUPG:] VALIDSIG S 2026-01-01 1 0 4 0 22 8 00 %s\n' "$T_KEY2")"
+t_run "gpg status: VALIDSIG without the optional primary fingerprint" 0 "$BR" check-gpg-status \
+	<<<"$(printf '[GNUPG:] GOODSIG X Y\n[GNUPG:] VALIDSIG %s 2026-01-01 1 0 4 0 22 8 00\n' "$fpr")"
+t_run "gpg status: subkey signature without the primary fingerprint is rejected" 1 "$BR" check-gpg-status \
+	<<<"$(printf '[GNUPG:] GOODSIG X Y\n[GNUPG:] VALIDSIG %040d 2026-01-01 1 0 4 0 22 8 00\n' 5)"
 t_run "gpg status: VALIDSIG without GOODSIG is rejected" 1 "$BR" check-gpg-status \
 	<<<"$(printf '[GNUPG:] VALIDSIG S 2026-01-01 1 0 4 0 22 8 00 %s\n' "$fpr")"
 
