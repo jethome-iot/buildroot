@@ -288,6 +288,12 @@ git -C "$T_ROOT/upstream" tag -a -m tree 2026.02.7 'HEAD^{tree}'
 t_run "verify-tag: a tag on a tree is fatal" 1 "$BR" verify-tag 2026.02.7
 t_match "verify-tag: not a commit" "$T_OUT" "does not point to a commit"
 
+fresh="$T_ROOT/fresh"
+git init -q "$fresh"
+git -C "$fresh" remote add origin "$T_ROOT/origin.git"
+git -C "$fresh" remote add upstream "$T_ROOT/upstream"
+t_eq "source in a fresh work repository fetches the pins" "$(cd "$fresh" && "$BR" source 2026.02.3)" "pin $sup"
+
 t_run "source: unreachable origin is fatal, not bootstrap" '!' env BR_ORIGIN="$T_ROOT/missing.git" "$BR" source 2026.02.3
 t_run "rebase: superseded tag fetch failure is fatal" '!' env BR_UPSTREAM="$T_ROOT/missing" "$BR" rebase 2026.02.2
 

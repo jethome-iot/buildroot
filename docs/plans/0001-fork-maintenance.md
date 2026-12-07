@@ -207,7 +207,8 @@ The `scripts/br-rebase.sh` script (bash, shellcheck) runs both locally and in th
 
 The `.github/workflows/upstream-check.yml` workflow on the `jethome` branch:
 
-- Trigger: `schedule` once a day and `workflow_dispatch` (input — a tag for a manual run). This
+- Trigger: `workflow_dispatch` (inputs — a tag for a manual run and `dry_run`); `schedule` once a
+  day is added by a separate pull request in step 5 of §5, after the first manual transfer. This
   workflow has no `pull_request` and `push` triggers.
 - Runner: self-hosted, labels from the repository variable `RUNNER_DEFAULT` (following
   tst-firmware-linux, default `["self-hosted","ubuntu-latest"]`, the incus pool).
@@ -330,7 +331,7 @@ The `.github/workflows/upstream-check.yml` workflow on the `jethome` branch:
       session of that repository (proposed to the owner via Helmhouse);
    3. after that, recovery follows the 2026.08.x line of the fork (the next bugfix releases) and,
       together with D1+ and JHOS, moves to LTS 2027.02.
-5. Enabling the schedule.
+5. Enabling the schedule: a separate pull request adds `schedule` to `upstream-check.yml`.
 
 ## 6. Owner decisions
 

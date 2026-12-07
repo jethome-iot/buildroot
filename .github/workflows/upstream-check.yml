@@ -1,10 +1,10 @@
-# Daily upstream check: reconcile <tag>-jethome-<N> tags and transfer the
-# JetHome series onto new upstream tags. Plan: docs/plans/0001-fork-maintenance.md.
+# Upstream check: reconcile <tag>-jethome-<N> tags and transfer the JetHome
+# series onto new upstream tags. Plan: docs/plans/0001-fork-maintenance.md.
+# Manual runs only for now: the daily schedule is enabled by a separate pull
+# request after the first manual transfer (plan §5, step 5).
 name: upstream-check
 
 on:
-  schedule:
-    - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       tag:

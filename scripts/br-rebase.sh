@@ -213,6 +213,9 @@ cmd_fetch_pins() {
 br_pins() {
 	local name oid list local_tags
 	declare -A remote=()
+	# A fresh work repository has no pin tags yet: fetch the published ones,
+	# or source selection would fall back to an older state.
+	cmd_fetch_pins
 	list=$(git ls-remote --tags "$BR_ORIGIN" 'refs/tags/*-jethome-*')
 	while read -r oid name; do
 		name=${name#refs/tags/}

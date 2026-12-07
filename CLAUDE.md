@@ -38,7 +38,8 @@ regular upstream check are described in `docs/plans/0001-fork-maintenance.md`.
   subject of a patch changed, or when a patch is marked `superseded`).
 - `scripts/upstream-check.sh` is the daily check: reconciliation of pin tags, first-seen marks,
   candidates, transfer, pull requests and issues; `BR_DRY_RUN=1` runs without pushes and GitHub
-  writes. The `upstream-check` workflow runs it (`workflow_dispatch`: a tag and `dry_run`).
+  writes. The `upstream-check` workflow runs it (`workflow_dispatch`: a tag and `dry_run`; the
+  daily schedule comes after the first manual transfer, plan §5 step 5).
 - `tracking.conf`: `known_tags` (the `known-tags` snapshot of the final upstream tags on
   2026-12-06, which are not tracked), `extra_tags` (tracked anyway), `existing_tags` (tags that
   existed on 2026-12-06, with object ids: their signature is not enforced), the bootstrap source.
