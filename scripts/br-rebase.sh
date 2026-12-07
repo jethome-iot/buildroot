@@ -307,8 +307,9 @@ cmd_rebase() {
 	# The tag names the output directory removed below: validate it first.
 	br_is_final_tag "$tag" || br_die "$tag is not a final release tag"
 	out=${BR_OUT:-$PWD/br-out/$tag}
-	rm -rf "$out"
+	# BR_OUT may name any directory: remove only the files rebase writes.
 	mkdir -p "$out"
+	rm -f "$out/status" "$out/source" "$out/manifest.source" "$out/manifest.draft" "$out/conflict"
 	git rev-parse --verify --quiet "refs/upstream-tags/$tag" >/dev/null ||
 		br_die "$tag: run verify-tag first"
 	# A local <tag>-jethome other than the bare upstream tag holds work:

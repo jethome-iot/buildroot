@@ -248,6 +248,11 @@ t_run "pin: draft without a final newline" 0 "$BR" pin 2026.02.1 --draft "$T_ROO
 t_eq "pin: last draft entry kept" "$("$BR" manifest "$(tail -n1 <<<"$T_OUT")" | tail -n1)" "upstream $T_J2"
 
 mkdir -p "$T_ROOT/keep"
+mkdir -p "$T_ROOT/outdir"
+printf 'keep\n' >"$T_ROOT/outdir/sentinel"
+t_run "rebase into a given BR_OUT" 0 env BR_OUT="$T_ROOT/outdir" "$BR" rebase 2026.02.1
+t_eq "rebase: other files in BR_OUT kept" "$(cat "$T_ROOT/outdir/sentinel")" "keep"
+t_eq "rebase: output written to BR_OUT" "$(cat "$T_ROOT/outdir/status")" "applied"
 t_run "rebase: a path-like tag is fatal" 1 "$BR" rebase ../../keep
 t_eq "rebase: nothing outside br-out removed" "$([[ -d $T_ROOT/keep ]] && echo kept)" "kept"
 t_run "pin: a path-like tag is fatal" 1 "$BR" pin ../x
