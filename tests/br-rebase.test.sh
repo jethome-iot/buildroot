@@ -164,6 +164,22 @@ git push -q origin refs/tags/2026.02.1-jethome-50
 t_eq "source: a lightweight pin is never a source" "$("$BR" source 2026.02.3)" "pin $sup"
 t_run "manifest: a lightweight pin is fatal" 1 "$BR" manifest 2026.02.1-jethome-50
 
+# Draft order B, A, U, C against branch order A, B, C: U stays before C.
+ow="$T_ROOT/ow"
+git worktree add -q --detach "$ow" "$merged"
+t_write "$ow" package/c.mk "C_VERSION = 2"
+git -C "$ow" add package/c.mk
+GIT_COMMITTER_DATE="@$((T_EPOCH + 9400)) +0000" git -C "$ow" commit -q -m "package/c: add"
+ctip=$(git -C "$ow" rev-parse HEAD)
+git worktree remove --force "$ow"
+git push -q --force-with-lease="refs/heads/2026.02.1-jethome:$(git ls-remote origin refs/heads/2026.02.1-jethome | awk '{print $1}')" \
+	origin "$ctip:refs/heads/2026.02.1-jethome"
+printf 'applied %s\napplied %s\nupstream %s\napplied %s\n' "$merged" "$merged~1" "$T_J1" "$ctip" |
+	sed "s/$merged~1/$(git rev-parse "$merged~1")/" >"$T_ROOT/order.draft"
+t_run "pin with a reordered draft" 0 "$BR" pin 2026.02.1 --draft "$T_ROOT/order.draft"
+t_eq "pin: upstream entry stays before the dependent patch" \
+	"$("$BR" manifest "$(tail -n1 <<<"$T_OUT")" | awk '{print $1}' | tr '\n' ' ')" "applied applied upstream applied "
+
 # A merge commit in the series is refused.
 mw="$T_ROOT/mw"
 git worktree add -q --detach "$mw" "$merged~1"

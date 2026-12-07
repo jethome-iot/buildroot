@@ -361,6 +361,9 @@ br_build_manifest() {
 		case $kind in
 		applied)
 			c=${commit_of[$sha]}
+			# Already emitted while reaching an earlier draft entry: emitting
+			# nothing keeps the following upstream entries in place.
+			[[ -z ${emitted[$c]:-} ]] || continue
 			while ((i < ${#commits[@]})); do
 				[[ -n ${emitted[${commits[i]}]:-} ]] || printf 'applied %s\n' "${commits[i]}"
 				emitted[${commits[i]}]=1
