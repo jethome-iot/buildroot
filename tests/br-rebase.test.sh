@@ -72,6 +72,8 @@ t_run "rebase 2026.05" 0 "$BR" rebase 2026.05
 t_eq "rebase 2026.05: conflict" "$(cat br-out/2026.05/status)" "conflict"
 t_match "rebase 2026.05: conflicting commit and file" "$(cat br-out/2026.05/conflict)" \
 	"^commit $T_J2 package/b: bump to version 2"$'\n'"file package/b.mk$"
+t_eq "rebase 2026.05: no target branch" \
+	"$(git rev-parse --verify --quiet refs/heads/2026.05-jethome || echo none)" "none"
 t_eq "rebase 2026.05: no rebase branch" \
 	"$(git rev-parse --verify --quiet rebase/2026.05-jethome || echo none)" "none"
 

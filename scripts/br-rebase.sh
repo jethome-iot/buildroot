@@ -279,7 +279,10 @@ cmd_rebase() {
 	if [[ $status == applied ]] && [[ $tip == "$(git rev-parse "refs/upstream-tags/$tag^{commit}")" ]]; then
 		status=empty
 	fi
-	git update-ref "refs/heads/$tag-jethome" "refs/upstream-tags/$tag^{commit}"
+	# A conflict leaves no branches (plan §4 step 7).
+	if [[ $status != conflict ]]; then
+		git update-ref "refs/heads/$tag-jethome" "refs/upstream-tags/$tag^{commit}"
+	fi
 	if [[ $status == applied ]]; then
 		git update-ref "refs/heads/rebase/$tag-jethome" "$tip"
 	fi
