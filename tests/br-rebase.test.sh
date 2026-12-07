@@ -23,6 +23,17 @@ t_run "gpg status: unlisted key is rejected" 1 "$BR" check-gpg-status \
 t_run "gpg status: VALIDSIG without GOODSIG is rejected" 1 "$BR" check-gpg-status \
 	<<<"$(printf '[GNUPG:] VALIDSIG S 2026-01-01 1 0 4 0 22 8 00 %s\n' "$fpr")"
 
+# --- mark-seen --------------------------------------------------------------------
+
+# The fork saw the fixture tags early: the age gate counts from these marks.
+for t in 2026.02 2026.02.1 2026.02.2 2026.02.3 2026.05; do
+	BR_NOW=$((T_EPOCH + 2000)) "$BR" mark-seen "$t" 2>/dev/null
+done
+t_eq "mark-seen: marks pushed to origin" "$(git ls-remote --tags origin 'refs/tags/upstream-seen/*' | grep -vc '\^{}')" "5"
+t_run "mark-seen: a second mark is a no-op" 0 "$BR" mark-seen 2026.02.1
+t_match "mark-seen: already seen" "$T_OUT" "already seen"
+t_run "mark-seen: a lightweight tag is fatal" 1 "$BR" mark-seen 2026.02.4
+
 # --- verify-tag -------------------------------------------------------------------
 
 t_run "verify-tag: signed upstream tag" 0 "$BR" verify-tag 2026.02.1
@@ -32,6 +43,26 @@ t_match "verify-tag: unlisted key reported" "$T_OUT" '^signature rejected (ERRSI
 t_run "verify-tag: lightweight tag is fatal" 1 "$BR" verify-tag 2026.02.4
 t_run "verify-tag: missing upstream tag is fatal" 1 "$BR" verify-tag 2026.02.9
 t_run "verify-tag: rc tag name is fatal" 1 "$BR" verify-tag 2026.05-rc1
+up="$T_ROOT/upstream"
+git -C "$up" switch -q 2026.02.x
+t_write "$up" README "fix 6"
+t_commit "$up" "Fix six" $((T_EPOCH + 1400)) -a
+t_tag "$up" 2026.02.6 "$T_KEY1" $((T_EPOCH + 1500))
+t_run "verify-tag: an unmarked new tag is fatal" 1 "$BR" verify-tag 2026.02.6
+t_match "verify-tag: not marked" "$T_OUT" "not marked seen"
+"$BR" mark-seen 2026.02.6 2>/dev/null
+t_run "verify-tag: an old-dated tag seen just now is fatal" 1 "$BR" verify-tag 2026.02.6
+t_match "verify-tag: first seen" "$T_OUT" "first seen 0 h ago"
+t_run "verify-tag: seen 8 days ago" 0 env BR_NOW=$((BR_NOW + 8 * 86400)) "$BR" verify-tag 2026.02.6
+t_write "$up" README "fix 8"
+t_commit "$up" "Fix eight" $((T_EPOCH + 1600)) -a
+t_tag "$up" 2026.02.8 "$T_KEY1" $((T_EPOCH + 1700))
+git tag -a -m forged upstream-seen/2026.02.8 "$T_BASE"
+git push -q origin refs/tags/upstream-seen/2026.02.8
+t_run "verify-tag: a mark on another commit is fatal" 1 "$BR" verify-tag 2026.02.8
+t_match "verify-tag: mark mismatch" "$T_OUT" "marks another commit"
+git -C "$up" switch -q master
+
 t_run "verify-tag: tag younger than 7 days is fatal" 1 \
 	env BR_NOW=$((T_EPOCH + 300 + 6 * 86400)) "$BR" verify-tag 2026.02.1
 BR_CONF_SAVED=$BR_CONF

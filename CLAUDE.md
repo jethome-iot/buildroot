@@ -22,16 +22,19 @@ upstream — план `docs/plans/0001-fork-maintenance.md`.
 - `<тег>-jethome-<N>` — аннотированный тег на вершине `<тег>-jethome` после каждого слияния PR и
   каждой правки серии, `N` растёт с 1. Эти теги не переносятся и не удаляются: потребители
   закрепляют их коммиты.
+- `upstream-seen/<тег>` — метка первого обнаружения upstream-тега ботом, со своей датой; от неё
+  считается выдержка 7 дней. Метки не переносятся и не удаляются.
 - Старые ветки `2022.08.x-jethome` … `2026.02.x-jethome`, копии upstream `2022.08.x`, `2023.05.x`,
   `2023.11.x` и `task/57-…` не меняются и не удаляются.
 
 ## Устройство и команды
 
 - `scripts/br-rebase.sh` — перенос серии, запускается в рабочем репозитории Buildroot с remote
-  `origin` (форк) и `upstream`: `verify-tag <тег>`, `rebase <тег>`, `pin <тег> [--draft <файл>]
-  [--push]`, `source`, `manifest`, `fetch-pins`, `check-gpg-status`. Ручная правка серии
-  принимается так: `verify-tag <тег>`, затем `pin <тег> --push` (с `--draft`, если менялись и
-  содержимое, и тема патча или патч снят как `superseded`).
+  `origin` (форк) и `upstream`: `verify-tag <тег>`, `mark-seen <тег>`, `rebase <тег>`,
+  `pin <тег> [--draft <файл>] [--push]`, `source`, `manifest`, `fetch-pins`,
+  `check-gpg-status`. Ручная правка серии принимается так: `verify-tag <тег>`, затем
+  `pin <тег> --push` (с `--draft`, если менялись и содержимое, и тема патча или патч снят как
+  `superseded`).
 - `scripts/upstream-check.sh` — суточная проверка: сверка тегов, кандидаты, перенос, PR и issue;
   `BR_DRY_RUN=1` — без push и записи в GitHub. Запускает workflow `upstream-check`
   (`workflow_dispatch`: тег и `dry_run`).

@@ -21,6 +21,9 @@ origin() { git -C "$T_ROOT/origin.git" "$@"; }
 
 # --- first run: transfers ------------------------------------------------------------
 
+t_run "early run marks the tags seen" 0 env BR_NOW=$((T_EPOCH + 2000)) "$CHECK"
+t_eq "early run: marks on origin" "$(origin tag -l 'upstream-seen/*' | wc -l | tr -d ' ')" "5"
+t_eq "early run: no transfer before the age gate" "$(grep -c '^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
 t_run "first run" 0 env GH_TOKEN=secret-token "$CHECK"
 t_eq "token helper only for github.com" "$(git -C "$BR_WORK" config --get-regexp '^credential\.' | awk '{print $1}')" \
 	"credential.https://github.com.helper"
@@ -155,6 +158,8 @@ done
 exit 0
 HOOK
 chmod +x "$T_ROOT/origin.git/hooks/pre-receive"
+: >"$FAKE_GH/log"
+t_run "early run marks 2026.02.5 seen" 0 env BR_NOW=$((T_EPOCH + 1300)) "$CHECK" 2026.02.5
 : >"$FAKE_GH/log"
 t_run "rejected push does not stop the run" 0 "$CHECK" 2026.02.5
 t_match "rejected push: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.5: push не прошёл"

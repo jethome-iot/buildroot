@@ -98,6 +98,12 @@ setup_work() {
 	git fetch --quiet --no-tags --prune origin '+refs/heads/*-jethome:refs/remotes/origin/*-jethome'
 	"$BR" fetch-pins
 	load_remote_pins
+	fetch_seen
+}
+
+# First-seen marks upstream-seen/<tag> of origin into refs/br/seen/*.
+fetch_seen() {
+	git fetch --quiet --no-tags --prune origin '+refs/tags/upstream-seen/*:refs/br/seen/*'
 }
 
 # Annotated pin tags published on origin, "<name> <commit>" per line. Only
@@ -218,20 +224,68 @@ reconcile() {
 
 # --- candidates (§4 step 2) ------------------------------------------------------
 
-candidates() {
-	local min_date min_end extra now age_days tag tdate list
+# Final upstream tags in the tracked window: past min_tag_date or listed
+# in extra_tags. Prints "<tag> <tag date>".
+tracked_tags() {
+	local min_date min_end extra tag tdate list
 	min_date=$(br_conf "$BR_CONF" min_tag_date) || br_die "no min_tag_date in $BR_CONF"
 	min_end=$(date -u -d "$min_date" +%s 2>/dev/null || date -u -j -f '%Y-%m-%d %H:%M:%S' "$min_date 00:00:00" +%s)
 	extra=" $(br_conf "$BR_CONF" extra_tags || true) "
-	age_days=$(br_conf "$BR_CONF" min_age_days || printf '7')
-	now=${BR_NOW:-$(date +%s)}
 	list=$(git for-each-ref --format='%(refname) %(creatordate:unix)' 'refs/upstream-all/*')
 	while read -r tag tdate; do
 		[[ -n $tag ]] || continue
 		tag=${tag#refs/upstream-all/}
 		br_is_final_tag "$tag" || continue
 		if ((tdate < min_end)) && [[ $extra != *" $tag "* ]]; then continue; fi
+		printf '%s %s\n' "$tag" "$tdate"
+	done <<<"$list"
+}
+
+# True if <tag> is listed in existing_tags with the upstream object id.
+existing_tag() {
+	local tag=$1 existing
+	existing=" $(br_conf "$BR_CONF" existing_tags || true) "
+	[[ $existing == *" $tag:$(git rev-parse "refs/upstream-all/$tag") "* ]]
+}
+
+# Mark every tracked tag the fork has not seen yet. The age gate counts
+# from this mark, not from the tag date its creator sets.
+mark_new_tags() {
+	local tag tdate list err
+	list=$(tracked_tags)
+	while read -r tag tdate; do
+		[[ -n $tag ]] || continue
+		existing_tag "$tag" && continue
+		git rev-parse --verify --quiet "refs/br/seen/$tag" >/dev/null && continue
+		[[ -z $(remote_pins_of "$tag") && -z $(items_for "$tag") ]] || continue
+		if [[ $BR_DRY_RUN == 1 ]]; then
+			printf 'dry-run: br-rebase.sh mark-seen %s\n' "$tag" >&2
+			continue
+		fi
+		err=$(mktemp)
+		if ! "$BR" mark-seen "$tag" 2>"$err"; then
+			open_issue "upstream-rebase: $tag: проверка тега не пройдена" \
+				"$(printf 'Тег `%s` upstream не прошёл проверку (ref, объект, имя):\n\n```\n%s\n```' "$tag" "$(cat "$err")")" \
+				"$LABEL,security"
+		fi
+		rm -f "$err"
+	done <<<"$list"
+	fetch_seen
+}
+
+candidates() {
+	local now age_days tag tdate list seen
+	age_days=$(br_conf "$BR_CONF" min_age_days || printf '7')
+	now=${BR_NOW:-$(date +%s)}
+	list=$(tracked_tags)
+	while read -r tag tdate; do
+		[[ -n $tag ]] || continue
 		((now - tdate >= age_days * 86400)) || continue
+		if ! existing_tag "$tag"; then
+			seen=$(git for-each-ref --format='%(taggerdate:unix)' "refs/br/seen/$tag")
+			[[ -n $seen ]] || continue
+			((now - seen >= age_days * 86400)) || continue
+		fi
 		[[ -z $(remote_pins_of "$tag") ]] || continue
 		[[ -z $(items_for "$tag") ]] || continue
 		printf '%s\n' "$tag"
@@ -373,6 +427,8 @@ main() {
 	check_labels
 	load_items
 	reconcile
+	load_items
+	mark_new_tags
 	load_items
 	list=$(candidates)
 	while read -r tag; do

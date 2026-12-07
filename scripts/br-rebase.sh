@@ -8,6 +8,8 @@
 # Commands:
 #   verify-tag <tag>            fetch <tag> from upstream into
 #                               refs/upstream-tags/<tag> and check it
+#   mark-seen <tag> [--no-push] record the first sighting of <tag> as the
+#                               tag upstream-seen/<tag> on origin
 #   check-gpg-status [<file>]   check `git verify-tag --raw` output (file or
 #                               stdin) against keys/fingerprints
 #   fetch-pins                  fetch <tag>-jethome-<N> tags from origin
@@ -92,12 +94,11 @@ br_keyring() {
 	printf '%s\n' "$home"
 }
 
-# Verify <tag> from upstream. Structural checks (exact upstream ref and
-# object, annotated tag with this name, age) are fatal. Prints:
-#   signature good | signature rejected <reason>
-#   existing yes|no   (<tag>:<object id> listed in existing_tags of tracking.conf)
-cmd_verify_tag() {
-	local tag=$1 oid fetched name ttype tdate age min home status reason rc=0 existing
+# Fetch <tag> from upstream into refs/upstream-tags/<tag> and check its
+# structure: the exact upstream ref and object, an annotated tag of this
+# name that points to a commit. Prints the tag object id.
+br_fetch_upstream_tag() {
+	local tag=$1 oid fetched name ttype
 	br_is_final_tag "$tag" || br_die "$tag is not a final release tag"
 	oid=$(git ls-remote "$BR_UPSTREAM" "refs/tags/$tag" | awk '{print $1}')
 	[[ -n $oid ]] || br_die "$tag: no refs/tags/$tag in $BR_UPSTREAM"
@@ -109,10 +110,71 @@ cmd_verify_tag() {
 	git rev-parse --verify --quiet "$fetched^{commit}" >/dev/null || br_die "$tag: does not point to a commit"
 	name=$(git cat-file -p "$fetched" | awk '/^tag / {print $2; exit}')
 	[[ $name == "$tag" ]] || br_die "$tag: tag object names $name"
+	printf '%s\n' "$oid"
+}
+
+# True if <tag>:<oid> is listed in existing_tags of tracking.conf.
+br_existing() {
+	local existing
+	existing=" $(br_conf "$BR_CONF" existing_tags || true) "
+	[[ $existing == *" $1:$2 "* ]]
+}
+
+# Unix time when the fork first saw <tag>: the date of the annotated tag
+# upstream-seen/<tag> on origin, which marks the upstream commit. Prints
+# nothing if there is no such tag; fails if it marks another commit.
+br_seen_epoch() {
+	local tag=$1 seen
+	seen=$(git ls-remote --tags "$BR_ORIGIN" "refs/tags/upstream-seen/$tag")
+	[[ -n $seen ]] || return 0
+	git fetch --quiet --no-tags "$BR_ORIGIN" "+refs/tags/upstream-seen/$tag:refs/br/seen/$tag"
+	[[ $(git cat-file -t "refs/br/seen/$tag") == tag ]] || br_die "upstream-seen/$tag is not an annotated tag"
+	[[ $(git rev-parse "refs/br/seen/$tag^{commit}") == "$(git rev-parse "refs/upstream-tags/$tag^{commit}")" ]] ||
+		br_die "upstream-seen/$tag marks another commit than upstream $tag"
+	git for-each-ref --format='%(taggerdate:unix)' "refs/br/seen/$tag"
+}
+
+# Record the first sighting of <tag>: create and push upstream-seen/<tag>
+# dated now. The tagger date of an upstream tag is set by its creator, so
+# the age gate counts from this mark (plan 0001, §3 p. 3).
+cmd_mark_seen() {
+	local tag=$1 push=1 now
+	[[ ${2:-} == --no-push ]] && push=0
+	br_fetch_upstream_tag "$tag" >/dev/null
+	if [[ -n $(br_seen_epoch "$tag") ]]; then
+		br_log "$tag: already seen"
+		return 0
+	fi
+	now=$(br_now)
+	GIT_COMMITTER_DATE="@$now +0000" git tag -f -a -m "upstream-seen/$tag
+
+First seen by the fork: upstream $tag $(git rev-parse "refs/upstream-tags/$tag")" \
+		"upstream-seen/$tag" "refs/upstream-tags/$tag^{commit}" >/dev/null
+	if ((push)); then
+		git push --quiet "$BR_ORIGIN" "refs/tags/upstream-seen/$tag"
+	fi
+	br_log "$tag: marked seen"
+}
+
+# Verify <tag> from upstream. Structural checks and the age gate are
+# fatal. The age counts from the tag date and, for a tag not listed in
+# existing_tags, also from upstream-seen/<tag>. Prints:
+#   signature good | signature rejected <reason>
+#   existing yes|no   (<tag>:<object id> listed in existing_tags of tracking.conf)
+cmd_verify_tag() {
+	local tag=$1 oid tdate age min home status reason rc=0 seen existing=no
+	oid=$(br_fetch_upstream_tag "$tag")
+	br_existing "$tag" "$oid" && existing=yes
 	tdate=$(git for-each-ref --format='%(taggerdate:unix)' "refs/upstream-tags/$tag")
 	min=$(br_min_age_days)
 	age=$(($(br_now) - tdate))
 	((age >= min * 86400)) || br_die "$tag: tagged $((age / 3600)) h ago, needs $min days"
+	if [[ $existing == no ]]; then
+		seen=$(br_seen_epoch "$tag")
+		[[ -n $seen ]] || br_die "$tag: not marked seen yet (mark-seen)"
+		age=$(($(br_now) - seen))
+		((age >= min * 86400)) || br_die "$tag: first seen $((age / 3600)) h ago, needs $min days"
+	fi
 	home=$(br_keyring)
 	[[ -n $home && -d $home ]] || br_die "no keyring"
 	status=$(GNUPGHOME=$home git verify-tag --raw "refs/upstream-tags/$tag" 2>&1) || rc=$?
@@ -123,12 +185,7 @@ cmd_verify_tag() {
 		[[ -n $reason ]] || reason="git verify-tag exit $rc"
 		printf 'signature rejected %s\n' "$reason"
 	fi
-	existing=" $(br_conf "$BR_CONF" existing_tags || true) "
-	if [[ $existing == *" $tag:$oid "* ]]; then
-		printf 'existing yes\n'
-	else
-		printf 'existing no\n'
-	fi
+	printf 'existing %s\n' "$existing"
 }
 
 # --- pin tags and manifests -------------------------------------------------
@@ -476,13 +533,14 @@ main() {
 	(($#)) && shift
 	case $cmd in
 	verify-tag) cmd_verify_tag "$@" ;;
+	mark-seen) cmd_mark_seen "$@" ;;
 	check-gpg-status) br_check_gpg_status "$BR_KEYS_DIR/fingerprints" <"${1:-/dev/stdin}" ;;
 	fetch-pins) cmd_fetch_pins ;;
 	source) cmd_source "$@" ;;
 	manifest) cmd_manifest "$@" ;;
 	rebase) cmd_rebase "$@" ;;
 	pin) cmd_pin "$@" ;;
-	*) br_die "usage: br-rebase.sh verify-tag|check-gpg-status|fetch-pins|source|manifest|rebase|pin ..." ;;
+	*) br_die "usage: br-rebase.sh verify-tag|mark-seen|check-gpg-status|fetch-pins|source|manifest|rebase|pin ..." ;;
 	esac
 }
 
