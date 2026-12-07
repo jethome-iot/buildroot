@@ -393,6 +393,24 @@ br_check_draft() {
 		END {exit bad}' "$1"
 }
 
+# Every commit a draft names must exist here, and every superseded tag
+# must exist upstream: a later transfer replays or fetches them.
+br_check_draft_refs() {
+	local kind a b bad=0
+	while read -r kind a b; do
+		case $kind in
+		applied | upstream)
+			git cat-file -e "$a^{commit}" 2>/dev/null || { br_log "unknown commit $a"; bad=1; }
+			;;
+		superseded)
+			git cat-file -e "$b^{commit}" 2>/dev/null || { br_log "unknown commit $b"; bad=1; }
+			[[ -n $(git ls-remote "$BR_UPSTREAM" "refs/tags/$a") ]] || { br_log "no tag $a in $BR_UPSTREAM"; bad=1; }
+			;;
+		esac
+	done <"$1"
+	return "$bad"
+}
+
 br_build_manifest() {
 	local tag=$1 tip=$2 draft=$3 c d pid subj kind sha old base i
 	declare -A dpid=() dsubj=() match=() emitted=()
@@ -507,6 +525,10 @@ cmd_pin() {
 	br_check_draft "$tmpdraft" || {
 		rm -f "$tmpdraft"
 		br_die "$tag: draft rejected"
+	}
+	br_check_draft_refs "$tmpdraft" || {
+		rm -f "$tmpdraft"
+		br_die "$tag: draft names unknown commits or tags"
 	}
 	n=$(br_next_n "$tag")
 	name=$tag-jethome-$n

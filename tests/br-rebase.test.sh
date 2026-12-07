@@ -249,6 +249,13 @@ t_eq "rebase: nothing outside br-out removed" "$([[ -d $T_ROOT/keep ]] && echo k
 t_run "pin: a path-like tag is fatal" 1 "$BR" pin ../x
 t_run "source: a path-like tag is fatal" 1 "$BR" source ../x
 
+printf 'applied %s\nupstream %s\n' "$(git rev-parse "$merged~1")" "$(printf '%040d' 7)" >"$T_ROOT/unknown.draft"
+t_run "pin: an unknown upstream commit is fatal" 1 "$BR" pin 2026.02.1 --draft "$T_ROOT/unknown.draft"
+t_match "pin: unknown commit named" "$T_OUT" "unknown commit 0000000000000000000000000000000000000007"
+printf 'applied %s\nsuperseded 2027.02 %s\n' "$(git rev-parse "$merged~1")" "$T_J2" >"$T_ROOT/notag.draft"
+t_run "pin: a superseded tag missing upstream is fatal" 1 "$BR" pin 2026.02.1 --draft "$T_ROOT/notag.draft"
+t_match "pin: missing tag named" "$T_OUT" "no tag 2027.02 in"
+
 # A published pin of the target tag itself is a source candidate.
 t_eq "source: the target's own pin" "$("$BR" source 2026.02.1)" "pin $sup"
 
