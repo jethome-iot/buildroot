@@ -129,6 +129,13 @@ jq --arg body "$(printf 'x\n<!-- br-manifest\nupstream %s\n-->\n' "$T_J1")" \
 	 + [{number: 90, title: "upstream-rebase: 2026.02.2", state: "closed", state_reason: "not_planned", pull_request: null, body: ""}]' \
 	"$FAKE_GH/items.json" >"$FAKE_GH/items.new" && mv "$FAKE_GH/items.new" "$FAKE_GH/items.json"
 : >"$FAKE_GH/log"
+cp "$FAKE_GH/items.json" "$FAKE_GH/items.saved"
+jq 'map(if .number == 104 then .body = "no manifest" else . end)' "$FAKE_GH/items.saved" >"$FAKE_GH/items.json"
+t_run "empty series without a manifest block" 0 "$CHECK"
+t_match "empty series without a manifest: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.2: тег не поставлен"
+t_eq "empty series without a manifest: no pin tag" "$(origin tag -l '2026.02.2-jethome-*' | wc -l | tr -d ' ')" "0"
+cp "$FAKE_GH/items.saved" "$FAKE_GH/items.json"
+: >"$FAKE_GH/log"
 t_run "fourth run accepts the empty series" 0 "$CHECK"
 t_eq "empty series pinned on the upstream tag" "$(origin rev-parse '2026.02.2-jethome-1^{commit}')" \
 	"$(git -C "$T_ROOT/upstream" rev-parse '2026.02.2^{commit}')"

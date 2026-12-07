@@ -153,8 +153,7 @@ reconcile_one() {
 		if [[ -z $items ]]; then
 			return 0 # unfinished bot transfer: candidate discovery redoes it
 		fi
-		if [[ -n $closed ]] && [[ $(jq -r .state_reason <<<"$closed") == completed ]] &&
-			jq -r .body <<<"$closed" | grep -qxF "$MARK_BEGIN"; then
+		if [[ -n $closed ]] && [[ $(jq -r .state_reason <<<"$closed") == completed ]]; then
 			if jq -r .body <<<"$closed" | manifest_from_body >"$draft"; then
 				pin_tag "$tag" "$draft" "$tip"
 			else
