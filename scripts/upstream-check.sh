@@ -87,8 +87,11 @@ setup_work() {
 	fi
 	cd "$BR_WORK"
 	if [[ -n ${GH_TOKEN:-} ]]; then
-		# Only for github.com: upstream must never receive the token.
+		# Only for github.com: upstream must never receive the token. An
+		# empty helper resets the list inherited from global and system
+		# configuration for this repository.
 		git config --unset-all credential.helper || true
+		git config credential.helper ''
 		# shellcheck disable=SC2016 # expanded by git's credential helper shell
 		git config credential.https://github.com.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
 	fi

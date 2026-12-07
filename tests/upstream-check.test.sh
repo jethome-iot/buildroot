@@ -25,8 +25,8 @@ t_run "early run marks the tags seen" 0 env BR_NOW=$((T_EPOCH + 2000)) "$CHECK"
 t_eq "early run: marks on origin" "$(origin tag -l 'upstream-seen/*' | wc -l | tr -d ' ')" "5"
 t_eq "early run: no transfer before the age gate" "$(grep -c '^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
 t_run "first run" 0 env GH_TOKEN=secret-token "$CHECK"
-t_eq "token helper only for github.com" "$(git -C "$BR_WORK" config --get-regexp '^credential\.' | awk '{print $1}')" \
-	"credential.https://github.com.helper"
+t_eq "token helper only for github.com" "$(git -C "$BR_WORK" config --local --get-regexp '^credential\.' | awk '{print $1, NF}')" \
+	$'credential.helper 1\ncredential.https://github.com.helper 9'
 log=$(cat "$FAKE_GH/log")
 t_match "2026.02.1: pull request" "$log" $'POST repos/jethome-iot/buildroot/pulls\n  title=upstream-rebase: 2026.02.1\n  head=rebase/2026.02.1-jethome\n  base=2026.02.1-jethome'
 t_match "2026.02.1: check-package status" "$log" "POST repos/jethome-iot/buildroot/statuses/[0-9a-f]{40}"
