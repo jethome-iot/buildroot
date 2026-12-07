@@ -212,6 +212,12 @@ git push -q --force-with-lease="refs/heads/2026.02.1-jethome:$(git ls-remote ori
 t_run "pin: draft without a final newline" 0 "$BR" pin 2026.02.1 --draft "$T_ROOT/nonl.draft"
 t_eq "pin: last draft entry kept" "$("$BR" manifest "$(tail -n1 <<<"$T_OUT")" | tail -n1)" "upstream $T_J2"
 
+mkdir -p "$T_ROOT/keep"
+t_run "rebase: a path-like tag is fatal" 1 "$BR" rebase ../../keep
+t_eq "rebase: nothing outside br-out removed" "$([[ -d $T_ROOT/keep ]] && echo kept)" "kept"
+t_run "pin: a path-like tag is fatal" 1 "$BR" pin ../x
+t_run "source: a path-like tag is fatal" 1 "$BR" source ../x
+
 # A published pin of the target tag itself is a source candidate.
 t_eq "source: the target's own pin" "$("$BR" source 2026.02.1)" "pin $sup"
 

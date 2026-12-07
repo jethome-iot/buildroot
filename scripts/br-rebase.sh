@@ -174,6 +174,7 @@ br_pins() {
 # accepted state of any line.
 cmd_source() {
 	local target=$1 line best="" bestkey=-1 any="" anykey=-1 t n name k pins
+	br_is_final_tag "$target" || br_die "$target is not a final release tag"
 	line=$(br_line "$target")
 	declare -A maxn=()
 	pins=$(br_pins)
@@ -243,6 +244,8 @@ br_superseded_for() {
 
 cmd_rebase() {
 	local tag=$1 out src wt kind sha stag tip status=applied
+	# The tag names the output directory removed below: validate it first.
+	br_is_final_tag "$tag" || br_die "$tag is not a final release tag"
 	out=${BR_OUT:-$PWD/br-out/$tag}
 	rm -rf "$out"
 	mkdir -p "$out"
@@ -407,6 +410,7 @@ br_build_manifest() {
 
 cmd_pin() {
 	local tag=$1 draft="" push=0 expect="" tip n name msg prev tmpdraft manifest
+	br_is_final_tag "$tag" || br_die "$tag is not a final release tag"
 	shift
 	while (($#)); do
 		case $1 in
