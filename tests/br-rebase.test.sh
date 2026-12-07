@@ -206,6 +206,12 @@ printf 'applied %s\nupstreem %s\n' "$merged" "$T_J1" >"$T_ROOT/typo.draft"
 t_run "pin: a mistyped draft line is fatal" 1 "$BR" pin 2026.02.1 --draft "$T_ROOT/typo.draft"
 t_match "pin: bad line named" "$T_OUT" "bad draft line 2: upstreem"
 
+printf 'applied %s\nupstream %s' "$(git rev-parse "$merged~1")" "$T_J2" >"$T_ROOT/nonl.draft"
+git push -q --force-with-lease="refs/heads/2026.02.1-jethome:$(git ls-remote origin refs/heads/2026.02.1-jethome | awk '{print $1}')" \
+	origin "$merged~1:refs/heads/2026.02.1-jethome"
+t_run "pin: draft without a final newline" 0 "$BR" pin 2026.02.1 --draft "$T_ROOT/nonl.draft"
+t_eq "pin: last draft entry kept" "$("$BR" manifest "$(tail -n1 <<<"$T_OUT")" | tail -n1)" "upstream $T_J2"
+
 # A published pin of the target tag itself is a source candidate.
 t_eq "source: the target's own pin" "$("$BR" source 2026.02.1)" "pin $sup"
 

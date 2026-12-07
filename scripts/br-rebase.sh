@@ -441,6 +441,8 @@ cmd_pin() {
 		[[ -n $prev ]] || br_die "$tag: no previous pin tag, pass --draft"
 		cmd_manifest "$prev" >"$tmpdraft"
 	fi
+	# `read` drops a last line without a newline: terminate it.
+	[[ ! -s $tmpdraft || -z $(tail -c 1 "$tmpdraft") ]] || printf '\n' >>"$tmpdraft"
 	br_check_draft "$tmpdraft" || {
 		rm -f "$tmpdraft"
 		br_die "$tag: draft rejected"
