@@ -320,6 +320,19 @@ br_next_n() {
 }
 
 # Build the manifest of <tag>..<tip> against a draft and print it.
+# Reject a draft with any line other than a manifest entry ("applied <sha>
+# [<old sha>]", "upstream <sha>", "superseded <tag> <sha>") or a blank one:
+# a mistyped entry must not vanish from the published manifest.
+br_check_draft() {
+	awk '
+		/^$/ {next}
+		/^applied [0-9a-f]+( [0-9a-f]+)?$/ && length($2) == 40 && (NF == 2 || length($3) == 40) {next}
+		/^upstream [0-9a-f]+$/ && length($2) == 40 {next}
+		/^superseded [0-9][0-9][0-9][0-9]\.[0-9][0-9](\.[0-9]+)? [0-9a-f]+$/ && length($3) == 40 {next}
+		{printf "error: bad draft line %d: %s\n", NR, $0 > "/dev/stderr"; bad = 1}
+		END {exit bad}' "$1"
+}
+
 br_build_manifest() {
 	local tag=$1 tip=$2 draft=$3 c d pid subj kind sha old base i
 	declare -A dpid=() dsubj=() match=() emitted=()
@@ -428,6 +441,10 @@ cmd_pin() {
 		[[ -n $prev ]] || br_die "$tag: no previous pin tag, pass --draft"
 		cmd_manifest "$prev" >"$tmpdraft"
 	fi
+	br_check_draft "$tmpdraft" || {
+		rm -f "$tmpdraft"
+		br_die "$tag: draft rejected"
+	}
 	n=$(br_next_n "$tag")
 	name=$tag-jethome-$n
 	if git rev-parse --verify --quiet "refs/tags/$name" >/dev/null; then

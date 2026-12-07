@@ -202,6 +202,10 @@ t_run "manifest: an empty Series: block is allowed" 0 "$BR" manifest 2026.02.1-j
 t_eq "manifest: empty" "$T_OUT" ""
 git tag -d 2026.02.1-jethome-60 2026.02.1-jethome-61 2026.02.1-jethome-62 >/dev/null
 
+printf 'applied %s\nupstreem %s\n' "$merged" "$T_J1" >"$T_ROOT/typo.draft"
+t_run "pin: a mistyped draft line is fatal" 1 "$BR" pin 2026.02.1 --draft "$T_ROOT/typo.draft"
+t_match "pin: bad line named" "$T_OUT" "bad draft line 2: upstreem"
+
 # A published pin of the target tag itself is a source candidate.
 t_eq "source: the target's own pin" "$("$BR" source 2026.02.1)" "pin $sup"
 
