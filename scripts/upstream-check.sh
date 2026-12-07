@@ -131,7 +131,7 @@ check_labels() {
 	done
 }
 
-# --- reconciliation (§4 "Сверка тегов") ------------------------------------------
+# --- reconciliation (§4 "Pin tag reconciliation") ------------------------------------------
 
 open_issue() {
 	local title=$1 body=$2 labels=$3 args=() l
@@ -190,15 +190,15 @@ reconcile_one() {
 			return 0
 		fi
 	done <<<"$prs"
-	open_issue "upstream-rebase: $tag: непринятое состояние ветки" \
-		"Вершина \`$tag-jethome\` (\`$tip\`) не помечена тегом \`$tag-jethome-<N>\` и не совпадает ни с upstream-тегом, ни с результатом слитого PR переноса. Если это ручная правка серии — принять её командой \`scripts/br-rebase.sh pin $tag\` (план 0001, §3 п. 2)." \
+	open_issue "upstream-rebase: $tag: unaccepted branch state" \
+		"The tip of \`$tag-jethome\` (\`$tip\`) has no \`$tag-jethome-<N>\` tag and matches neither the upstream tag nor a merged transfer pull request. If it is a manual edit of the series, accept it with \`scripts/br-rebase.sh pin $tag\` (plan 0001, §3 item 2)." \
 		"$LABEL"
 }
 
 no_manifest() {
 	local tag=$1 num=$2
-	open_issue "upstream-rebase: $tag: тег не поставлен" \
-		"В описании #$num нет блока манифеста серии (\`$MARK_BEGIN\` … \`$MARK_END\`): тег \`$tag-jethome-<N>\` не ставится. Вернуть блок в описание или принять состояние командой \`scripts/br-rebase.sh pin $tag --draft <файл>\`." "$LABEL"
+	open_issue "upstream-rebase: $tag: pin tag not set" \
+		"The description of #$num has no series manifest block (\`$MARK_BEGIN\` … \`$MARK_END\`), so no \`$tag-jethome-<N>\` tag is set. Restore the block or accept the state with \`scripts/br-rebase.sh pin $tag --draft <file>\`." "$LABEL"
 }
 
 pin_tag() {
@@ -208,8 +208,8 @@ pin_tag() {
 		return 0
 	fi
 	if ! "$BR" pin "$tag" --draft "$draft" --expect "$tip" --push; then
-		open_issue "upstream-rebase: $tag: тег не поставлен" \
-			"\`scripts/br-rebase.sh pin $tag\` не построил манифест по коммитам ветки \`$tag-jethome\`; вывод — в журнале прогона." "$LABEL"
+		open_issue "upstream-rebase: $tag: pin tag not set" \
+			"\`scripts/br-rebase.sh pin $tag\` could not build a manifest from the commits of \`$tag-jethome\`; see the run log." "$LABEL"
 	fi
 }
 
@@ -272,8 +272,8 @@ mark_new_tags() {
 		fi
 		err=$(mktemp)
 		if ! "$BR" mark-seen "$tag" 2>"$err"; then
-			open_issue "upstream-rebase: $tag: проверка тега не пройдена" \
-				"$(printf 'Тег `%s` upstream не прошёл проверку (ref, объект, имя):\n\n```\n%s\n```' "$tag" "$(cat "$err")")" \
+			open_issue "upstream-rebase: $tag: tag verification failed" \
+				"$(printf 'Upstream tag `%s` failed verification (ref, object, name):\n\n```\n%s\n```' "$tag" "$(cat "$err")")" \
 				"$LABEL,security"
 		fi
 		rm -f "$err"
@@ -311,19 +311,19 @@ check_package() {
 	local tag=$1 wt files=() out rc=0 changed f
 	wt=$(mktemp -d) || return 2
 	if ! git worktree add --quiet --detach "$wt" "rebase/$tag-jethome"; then
-		printf 'check-package не запущен: нет worktree\n'
+		printf 'check-package not run: no worktree\n'
 		return 2
 	fi
 	if ! changed=$(git -C "$wt" diff --name-only "refs/upstream-tags/$tag^{commit}" HEAD); then
 		git worktree remove --force "$wt" || true
-		printf 'check-package не запущен: git diff не прошёл\n'
+		printf 'check-package not run: git diff failed\n'
 		return 2
 	fi
 	while read -r f; do
 		[[ -n $f && -e $wt/$f ]] && files+=("$f")
 	done <<<"$changed"
 	if ((${#files[@]} == 0)); then
-		out="нет изменённых файлов"
+		out="no changed files"
 	else
 		out=$(cd "$wt" && env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$wt" LANG=C.UTF-8 \
 			./utils/check-package "${files[@]}" 2>&1) || rc=$?
@@ -345,8 +345,8 @@ push_tag_branch() {
 	fi
 	remote=$(git rev-parse --verify --quiet "refs/remotes/origin/$tag-jethome" || true)
 	if [[ -n $remote && $remote != "$base" ]]; then
-		open_issue "upstream-rebase: $tag: ветка уже есть" \
-			"\`$tag-jethome\` в origin стоит на \`$remote\`, не на upstream-теге; перенос не сделан." "$labels"
+		open_issue "upstream-rebase: $tag: branch already exists" \
+			"\`$tag-jethome\` on origin is at \`$remote\`, not on the upstream tag; no transfer was made." "$labels"
 		return 1
 	fi
 	if [[ -z $remote ]] && ! git_push origin "$base:refs/heads/$tag-jethome"; then
@@ -359,8 +359,8 @@ push_tag_branch() {
 # GITHUB_TOKEN may not write) becomes an issue; the run goes on.
 push_failed() {
 	local tag=$1 branch=$2 labels=$3
-	open_issue "upstream-rebase: $tag: push не прошёл" \
-		"Push ветки \`$branch\` отклонён; вывод — в журнале прогона. Если upstream менял \`.github/workflows/\`, push делается вручную или токеном GitHub App с правом \`workflows\` (план 0001, §4)." "$labels"
+	open_issue "upstream-rebase: $tag: push rejected" \
+		"The push of \`$branch\` was rejected; see the run log. If upstream changed \`.github/workflows/\`, push manually or with a GitHub App token that has the \`workflows\` permission (plan 0001, §4)." "$labels"
 }
 
 transfer() {
@@ -368,8 +368,8 @@ transfer() {
 	out=$PWD/br-out/$tag
 	mkdir -p "$PWD/br-out"
 	if ! verify=$("$BR" verify-tag "$tag" 2>"$out.err"); then
-		open_issue "upstream-rebase: $tag: проверка тега не пройдена" \
-			"$(printf 'Тег `%s` upstream не прошёл проверку (ref, объект, имя, дата):\n\n```\n%s\n```' "$tag" "$(cat "$out.err")")" \
+		open_issue "upstream-rebase: $tag: tag verification failed" \
+			"$(printf 'Upstream tag `%s` failed verification (ref, object, name, age):\n\n```\n%s\n```' "$tag" "$(cat "$out.err")")" \
 			"$LABEL,security"
 		return 0
 	fi
@@ -379,33 +379,33 @@ transfer() {
 	warn=""
 	if [[ $sig != good ]]; then
 		if [[ $existing == yes ]]; then
-			warn="Подпись: $sig; тег существовал на 2026-12-06 и принимается как есть."
+			warn="Signature: $sig; the tag existed on 2026-12-06 and is taken as it is."
 		else
 			labels="$LABEL,security"
-			warn="**Подпись: $sig. Новый тег: автопринятия нет, проверить подпись вручную до слияния.**"
+			warn="**Signature: $sig. New tag: no automatic acceptance; check the signature manually before merging.**"
 		fi
 	fi
 	BR_OUT=$out "$BR" rebase "$tag"
 	status=$(cat "$out/status")
 	src=$(cat "$out/source")
 	tdate=$(git for-each-ref --format='%(taggerdate:short)' "refs/upstream-tags/$tag")
-	body=$(printf 'Перенос серии JetHome на upstream-тег `%s` (%s), источник серии — `%s`.\n\n- Подпись тега: %s\n- CHANGES: https://gitlab.com/buildroot.org/buildroot/-/blob/%s/CHANGES\n%s' \
+	body=$(printf 'Transfer of the JetHome series onto upstream tag `%s` (%s), series source `%s`.\n\n- Tag signature: %s\n- CHANGES: https://gitlab.com/buildroot.org/buildroot/-/blob/%s/CHANGES\n%s' \
 		"$tag" "$tdate" "$src" "$sig" "$tag" "${warn:+$'\n'$warn$'\n'}")
 	case $status in
 	conflict)
 		open_issue "upstream-rebase: $tag" \
-			"$(printf '%s\nКонфликт переноса, ветка `%s-jethome` не создана:\n\n```\n%s\n```\n\nПовтор локально: `scripts/br-rebase.sh verify-tag %s && scripts/br-rebase.sh rebase %s`.' \
+			"$(printf '%s\nThe transfer conflicts; branch `%s-jethome` was not created:\n\n```\n%s\n```\n\nReproduce locally: `scripts/br-rebase.sh verify-tag %s && scripts/br-rebase.sh rebase %s`.' \
 				"$body" "$tag" "$(cat "$out/conflict")" "$tag" "$tag")" "$labels"
 		;;
 	empty)
 		push_tag_branch "$tag" "$labels" || return 0
 		open_issue "upstream-rebase: $tag" \
-			"$(printf '%s\nСерия пуста: все коммиты JetHome уже в upstream. Закрыть issue как выполненную — принять пустую серию.\n\n%s\n%s\n%s' \
+			"$(printf '%s\nThe series is empty: every JetHome commit is already upstream. Close this issue as completed to accept the empty series.\n\n%s\n%s\n%s' \
 				"$body" "$MARK_BEGIN" "$(cat "$out/manifest.draft")" "$MARK_END")" "$labels"
 		;;
 	applied)
 		if [[ $sig != good && $existing != yes ]]; then
-			check="не запускался: подпись нового тега не принята, код upstream не исполняется"
+			check="not run: the signature of the new tag was rejected, upstream code is not executed"
 			crc=1
 		else
 			check=$(check_package "$tag") || crc=$?
@@ -418,10 +418,10 @@ transfer() {
 			return 0
 		fi
 		gh_write "repos/$GH_REPO/statuses/$head" -f state="$( ((crc == 0)) && echo success || echo failure)" \
-			-f context=check-package -f description="utils/check-package по файлам серии" >/dev/null
+			-f context=check-package -f description="utils/check-package on the files of the series" >/dev/null
 		local pr prbody
-		prbody=$(printf '%s\n- check-package: %s\n\n```\n%s\n```\n\nСлияние — rebase-merge; тег `%s-jethome-<N>` ставит следующий прогон.\n\n%s\n%s\n%s' \
-			"$body" "$( ((crc == 0)) && echo ok || echo ошибки)" "$check" "$tag" "$MARK_BEGIN" "$(cat "$out/manifest.draft")" "$MARK_END")
+		prbody=$(printf '%s\n- check-package: %s\n\n```\n%s\n```\n\nMerge with rebase-merge; the next run sets the `%s-jethome-<N>` tag.\n\n%s\n%s\n%s' \
+			"$body" "$( ((crc == 0)) && echo ok || echo failed)" "$check" "$tag" "$MARK_BEGIN" "$(cat "$out/manifest.draft")" "$MARK_END")
 		# A rerun after an interrupted run reuses the open pull request and
 		# replaces its body: the branch was rebuilt, maybe from a newer source.
 		pr=$(gh_read "repos/$GH_REPO/pulls?state=open&head=${GH_REPO%%/*}:rebase/$tag-jethome" | jq -r '.[0].number // empty')

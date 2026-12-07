@@ -35,7 +35,7 @@ t_match "2026.05: conflict issue" "$log" $'POST repos/jethome-iot/buildroot/issu
 t_match "2026.02.3: unlisted key gets the security label" "$log" \
 	$'title=upstream-rebase: 2026.02.3\n[^P]*POST repos/jethome-iot/buildroot/issues/[0-9]+/labels\n  labels\\[\\]=upstream-rebase\n  labels\\[\\]=security'
 t_match "2026.02.4: lightweight tag gets a security issue" "$log" \
-	$'title=upstream-rebase: 2026.02.4: проверка тега не пройдена\n[^P]*labels\\[\\]=security'
+	$'title=upstream-rebase: 2026.02.4: tag verification failed\n[^P]*labels\\[\\]=security'
 t_eq "2026.02.1-jethome on the upstream tag" "$(origin rev-parse refs/heads/2026.02.1-jethome)" \
 	"$(git -C "$T_ROOT/upstream" rev-parse '2026.02.1^{commit}')"
 t_eq "rebase branch carries two commits" \
@@ -56,7 +56,7 @@ items() {
 		{number: 103, title: "upstream-rebase: 2026.02", state: "open", pull_request: {}, body: ""},
 		{number: 104, title: "upstream-rebase: 2026.02.2", state: "open", pull_request: {}, body: ""},
 		{number: 105, title: "upstream-rebase: 2026.02.3", state: "open", pull_request: {}, body: ""},
-		{number: 106, title: "upstream-rebase: 2026.02.4: проверка тега не пройдена", state: "open", pull_request: null, body: ""}
+		{number: 106, title: "upstream-rebase: 2026.02.4: tag verification failed", state: "open", pull_request: null, body: ""}
 	]'
 }
 
@@ -89,12 +89,12 @@ jq 'map(if .number == 101 then .body = "no manifest here" else . end)' "$FAKE_GH
 pull101 feature/other jethome >"$FAKE_GH/pull-101.json"
 t_run "run with a pull request merged into another branch" 0 "$CHECK"
 t_match "foreign pull request: unaccepted-state issue" "$(cat "$FAKE_GH/log")" \
-	"title=upstream-rebase: 2026.02.1: непринятое состояние ветки"
+	"title=upstream-rebase: 2026.02.1: unaccepted branch state"
 t_eq "foreign pull request: no pin tag" "$(origin tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "0"
 pull101 rebase/2026.02.1-jethome 2026.02.1-jethome >"$FAKE_GH/pull-101.json"
 : >"$FAKE_GH/log"
 t_run "run with a manifest-less merged pull request" 0 "$CHECK"
-t_match "manifest missing: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.1: тег не поставлен"
+t_match "manifest missing: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.1: pin tag not set"
 t_eq "manifest missing: no pin tag" "$(origin tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "0"
 cp "$FAKE_GH/items.saved" "$FAKE_GH/items.json"
 : >"$FAKE_GH/log"
@@ -109,7 +109,7 @@ git -C "$BR_WORK" push -q --force-with-lease="refs/heads/2026.02.1-jethome:$merg
 : >"$FAKE_GH/log"
 t_run "third run" 0 "$CHECK"
 t_match "direct push: unaccepted-state issue" "$(cat "$FAKE_GH/log")" \
-	"title=upstream-rebase: 2026.02.1: непринятое состояние ветки"
+	"title=upstream-rebase: 2026.02.1: unaccepted branch state"
 t_eq "direct push: no new pin tag" "$(origin tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "1"
 
 # --- an unlabelled open pull request from an interrupted run is reused ---------------
@@ -120,7 +120,7 @@ printf '[{"number": 205}]\n' >"$FAKE_GH/pulls-open.json"
 t_run "rerun after an interrupted labelling" 0 "$CHECK" 2026.02.3
 t_eq "no second pull request" "$(grep -c '^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
 t_match "existing pull request body replaced" "$(cat "$FAKE_GH/log")" \
-	$'PATCH repos/jethome-iot/buildroot/pulls/205\n  title=upstream-rebase: 2026.02.3\n  body=Перенос серии'
+	$'PATCH repos/jethome-iot/buildroot/pulls/205\n  title=upstream-rebase: 2026.02.3\n  body=Transfer of the JetHome series'
 t_match "labels applied to the existing pull request" "$(cat "$FAKE_GH/log")" \
 	$'POST repos/jethome-iot/buildroot/issues/205/labels\n  labels\\[\\]=upstream-rebase\n  labels\\[\\]=security'
 rm "$FAKE_GH/pulls-open.json"
@@ -136,7 +136,7 @@ jq --arg body "$(printf 'x\n<!-- br-manifest\nupstream %s\n-->\n' "$T_J1")" \
 cp "$FAKE_GH/items.json" "$FAKE_GH/items.saved"
 jq 'map(if .number == 104 then .body = "no manifest" else . end)' "$FAKE_GH/items.saved" >"$FAKE_GH/items.json"
 t_run "empty series without a manifest block" 0 "$CHECK"
-t_match "empty series without a manifest: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.2: тег не поставлен"
+t_match "empty series without a manifest: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.2: pin tag not set"
 t_eq "empty series without a manifest: no pin tag" "$(origin tag -l '2026.02.2-jethome-*' | wc -l | tr -d ' ')" "0"
 cp "$FAKE_GH/items.saved" "$FAKE_GH/items.json"
 : >"$FAKE_GH/log"
@@ -163,7 +163,7 @@ chmod +x "$T_ROOT/origin.git/hooks/pre-receive"
 t_run "early run marks 2026.02.5 seen" 0 env BR_NOW=$((T_EPOCH + 1300)) "$CHECK" 2026.02.5
 : >"$FAKE_GH/log"
 t_run "rejected push does not stop the run" 0 "$CHECK" 2026.02.5
-t_match "rejected push: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.5: push не прошёл"
+t_match "rejected push: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.5: push rejected"
 t_eq "rejected push: no transfer issue or pull request" "$(grep -c -E '^  title=upstream-rebase: 2026.02.5$|^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
 rm "$T_ROOT/origin.git/hooks/pre-receive"
 
