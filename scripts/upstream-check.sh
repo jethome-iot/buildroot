@@ -305,11 +305,20 @@ candidates() {
 # Run upstream utils/check-package on every file the series changes; it
 # picks a checker by file name and skips the rest. Upstream code runs with
 # an empty environment: GH_TOKEN and the runner variables are not passed.
+# Called as `check=$(check_package …) || crc=$?`, where bash ignores
+# errexit: every failure is checked explicitly and returned.
 check_package() {
 	local tag=$1 wt files=() out rc=0 changed f
-	wt=$(mktemp -d)
-	git worktree add --quiet --detach "$wt" "rebase/$tag-jethome"
-	changed=$(git -C "$wt" diff --name-only "refs/upstream-tags/$tag^{commit}" HEAD)
+	wt=$(mktemp -d) || return 2
+	if ! git worktree add --quiet --detach "$wt" "rebase/$tag-jethome"; then
+		printf 'check-package не запущен: нет worktree\n'
+		return 2
+	fi
+	if ! changed=$(git -C "$wt" diff --name-only "refs/upstream-tags/$tag^{commit}" HEAD); then
+		git worktree remove --force "$wt" || true
+		printf 'check-package не запущен: git diff не прошёл\n'
+		return 2
+	fi
 	while read -r f; do
 		[[ -n $f && -e $wt/$f ]] && files+=("$f")
 	done <<<"$changed"
@@ -326,9 +335,14 @@ check_package() {
 
 # Create <tag>-jethome on origin at the upstream tag. Opens an issue and
 # fails if the branch is elsewhere or the push is rejected.
+# Called as `push_tag_branch … || return 0`, where bash ignores errexit:
+# an empty base would turn the push into a branch deletion, so check it.
 push_tag_branch() {
 	local tag=$1 labels=$2 base remote
-	base=$(git rev-parse "refs/upstream-tags/$tag^{commit}")
+	if ! base=$(git rev-parse --verify "refs/upstream-tags/$tag^{commit}") || [[ -z $base ]]; then
+		push_failed "$tag" "$tag-jethome" "$labels"
+		return 1
+	fi
 	remote=$(git rev-parse --verify --quiet "refs/remotes/origin/$tag-jethome" || true)
 	if [[ -n $remote && $remote != "$base" ]]; then
 		open_issue "upstream-rebase: $tag: ветка уже есть" \

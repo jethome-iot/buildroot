@@ -180,4 +180,21 @@ printf '# none\n' >"$T_ROOT/known-tags"
 t_run "dry run with a new, backdated tag" 0 env BR_DRY_RUN=1 "$CHECK"
 t_match "backdated new tag is tracked" "$T_OUT" "dry-run: br-rebase.sh mark-seen 2026.02.11"
 
+# --- a failing file listing gives a failed check, not a green one -------------------
+
+real_git=$(command -v git)
+mkdir -p "$T_ROOT/shim"
+# shellcheck disable=SC2016 # the shim expands "$@" itself
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = "--name-only" ] && exit 1; done\nexec "%s" "$@"\n' "$real_git" >"$T_ROOT/shim/git"
+chmod +x "$T_ROOT/shim/git"
+git -C "$up" switch -q master
+t_write "$up" NEXT "next"
+git -C "$up" add NEXT
+t_commit "$up" "Next" $((T_EPOCH + 60))
+t_tag "$up" 2026.08 "$T_KEY1" $((T_EPOCH + 70))
+t_run "early run marks 2026.08 seen" 0 env BR_NOW=$((T_EPOCH + 2000)) "$CHECK" 2026.08
+: >"$FAKE_GH/log"
+t_run "transfer with a failing git diff" 0 env PATH="$T_ROOT/shim:$PATH" "$CHECK" 2026.08
+t_match "failing git diff: failure status" "$(cat "$FAKE_GH/log")" "statuses/[0-9a-f]{40}"$'\n'"  state=failure"
+
 t_done
