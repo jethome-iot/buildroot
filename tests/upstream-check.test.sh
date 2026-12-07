@@ -112,6 +112,16 @@ t_match "direct push: unaccepted-state issue" "$(cat "$FAKE_GH/log")" \
 	"title=upstream-rebase: 2026.02.1: unaccepted branch state"
 t_eq "direct push: no new pin tag" "$(origin tag -l '2026.02.1-jethome-*' | wc -l | tr -d ' ')" "1"
 
+# The closed issue about this tip is not reopened by the next run.
+cp "$FAKE_GH/items.json" "$FAKE_GH/items.saved"
+jq --arg body "The tip of 2026.02.1-jethome ($(git -C "$BR_WORK" rev-parse "$merged~1")) has no tag" \
+	'. + [{number: 300, title: "upstream-rebase: 2026.02.1: unaccepted branch state", state: "closed",
+	        state_reason: "not_planned", pull_request: null, body: $body}]' "$FAKE_GH/items.saved" >"$FAKE_GH/items.json"
+: >"$FAKE_GH/log"
+t_run "run after the unaccepted-state issue was closed" 0 "$CHECK"
+t_eq "direct push: no duplicate issue" "$(grep -c 'unaccepted branch state' "$FAKE_GH/log" || true)" "0"
+cp "$FAKE_GH/items.saved" "$FAKE_GH/items.json"
+
 # --- an unlabelled open pull request from an interrupted run is reused ---------------
 
 jq 'map(select(.number != 105))' "$FAKE_GH/items.json" >"$FAKE_GH/items.new" && mv "$FAKE_GH/items.new" "$FAKE_GH/items.json"

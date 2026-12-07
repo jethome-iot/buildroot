@@ -133,6 +133,18 @@ check_labels() {
 
 # --- reconciliation (§4 "Pin tag reconciliation") ------------------------------------------
 
+# open_issue_once <title> <key> <body> <labels>: open the issue unless an
+# issue with this title whose body holds <key> (the branch tip) exists in
+# any state. Reconciliation reports a given tip once, not every day.
+open_issue_once() {
+	local title=$1 key=$2 body=$3 labels=$4
+	if [[ -n $ITEMS ]] && jq -e --arg t "$title" --arg k "$key" \
+		'select((.pr | not) and .title == $t and (.body | contains($k)))' <<<"$ITEMS" >/dev/null; then
+		return 0
+	fi
+	open_issue "$title" "$body" "$labels"
+}
+
 open_issue() {
 	local title=$1 body=$2 labels=$3 args=() l
 	IFS=, read -r -a ls <<<"$labels"
@@ -166,7 +178,7 @@ reconcile_one() {
 			if jq -r .body <<<"$closed" | manifest_from_body >"$draft"; then
 				pin_tag "$tag" "$draft" "$tip"
 			else
-				no_manifest "$tag" "$(jq -r .number <<<"$closed")"
+				no_manifest "$tag" "$(jq -r .number <<<"$closed")" "$tip"
 			fi
 		fi
 		return 0
@@ -185,20 +197,20 @@ reconcile_one() {
 			if jq -r .body <<<"$pr" | manifest_from_body >"$draft"; then
 				pin_tag "$tag" "$draft" "$tip"
 			else
-				no_manifest "$tag" "$num"
+				no_manifest "$tag" "$num" "$tip"
 			fi
 			return 0
 		fi
 	done <<<"$prs"
-	open_issue "upstream-rebase: $tag: unaccepted branch state" \
+	open_issue_once "upstream-rebase: $tag: unaccepted branch state" "$tip" \
 		"The tip of \`$tag-jethome\` (\`$tip\`) has no \`$tag-jethome-<N>\` tag and matches neither the upstream tag nor a merged transfer pull request. If it is a manual edit of the series, accept it with \`scripts/br-rebase.sh pin $tag\` (plan 0001, §3 item 2)." \
 		"$LABEL"
 }
 
 no_manifest() {
-	local tag=$1 num=$2
-	open_issue "upstream-rebase: $tag: pin tag not set" \
-		"The description of #$num has no series manifest block (\`$MARK_BEGIN\` … \`$MARK_END\`), so no \`$tag-jethome-<N>\` tag is set. Restore the block or accept the state with \`scripts/br-rebase.sh pin $tag --draft <file>\`." "$LABEL"
+	local tag=$1 num=$2 tip=$3
+	open_issue_once "upstream-rebase: $tag: pin tag not set" "$tip" \
+		"Branch tip \`$tip\`. The description of #$num has no series manifest block (\`$MARK_BEGIN\` … \`$MARK_END\`), so no \`$tag-jethome-<N>\` tag is set. Restore the block or accept the state with \`scripts/br-rebase.sh pin $tag --draft <file>\`." "$LABEL"
 }
 
 pin_tag() {
@@ -208,8 +220,8 @@ pin_tag() {
 		return 0
 	fi
 	if ! "$BR" pin "$tag" --draft "$draft" --expect "$tip" --push; then
-		open_issue "upstream-rebase: $tag: pin tag not set" \
-			"\`scripts/br-rebase.sh pin $tag\` could not build a manifest from the commits of \`$tag-jethome\`; see the run log." "$LABEL"
+		open_issue_once "upstream-rebase: $tag: pin tag not set" "$tip" \
+			"Branch tip \`$tip\`. \`scripts/br-rebase.sh pin $tag\` could not build a manifest from the commits of \`$tag-jethome\`; see the run log." "$LABEL"
 	fi
 }
 
