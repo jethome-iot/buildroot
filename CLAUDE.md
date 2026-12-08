@@ -70,10 +70,11 @@ and the tag.
 - **JetHome series commits** follow the Buildroot style: `package/<name>: <what changed>`,
   English, `Signed-off-by`. Each commit of the series is one change that can be dropped on its
   own once it lands upstream.
-- **Supply chain.** An upstream tag is taken no earlier than 7 days after its tag date and after
-  its first-seen mark. The signature is checked against `keys/`: tags in `existing_tags` are
-  taken as they are; a new tag with a rejected signature goes to a pull request or issue with
-  the `security` label, without running upstream code. The 7-day gate is bypassed only for a
+- **Supply chain.** Tags listed in `existing_tags` (they existed on 2026-12-06) are taken 7 days
+  after their tag date, whatever their signature. Every other tag is new: it is taken no earlier
+  than 7 days after both its tag date and its first-seen mark `upstream-seen/<tag>`, and its
+  signature is checked against `keys/`; with a rejected signature it goes to a pull request or
+  issue with the `security` label, without running upstream code. The 7-day gate is bypassed only for a
   named CVE, with the reason in the commit.
 - **Secrets** never reach the repository, plans, CI logs or chat; only the environment and GitHub
   secrets.

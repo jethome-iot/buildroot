@@ -10,9 +10,10 @@ Full instructions are in [`CLAUDE.md`](CLAUDE.md). In short, for any agent:
   pin the commits of the former, the age gate counts from the latter.
 - The old `*.x-jethome` branches, the upstream copies and `task/57-…` are neither changed nor
   deleted.
-- An upstream tag is taken no earlier than 7 days after its release and its first-seen mark; a
-  new tag with a rejected signature goes only through a pull request or issue with the
-  `security` label, without running upstream code.
+- A tag listed in `existing_tags` is taken 7 days after its tag date, whatever its signature. A
+  new tag is taken no earlier than 7 days after its tag date and its first-seen mark; with a
+  rejected signature it goes only through a pull request or issue with the `security` label,
+  without running upstream code.
 - Commits on `jethome` are conventional commits (`feat(scripts): …`); commits of the series
   follow the Buildroot style (`package/<name>: …`, `Signed-off-by`).
 - Secrets never reach the repository.
