@@ -145,11 +145,14 @@ open_issue_once() {
 	open_issue "$title" "$body" "$labels"
 }
 
+# Some callers run where bash ignores errexit (`… || return 0`): a failed
+# write stops the run explicitly, so an issue is never lost silently.
 open_issue() {
 	local title=$1 body=$2 labels=$3 args=() l
 	IFS=, read -r -a ls <<<"$labels"
 	for l in "${ls[@]}"; do args+=(-f "labels[]=$l"); done
-	gh_write "repos/$GH_REPO/issues" -f "title=$title" -f "body=$body" "${args[@]}" >/dev/null
+	gh_write "repos/$GH_REPO/issues" -f "title=$title" -f "body=$body" "${args[@]}" >/dev/null ||
+		br_die "cannot open issue: $title"
 	br_log "issue: $title"
 }
 

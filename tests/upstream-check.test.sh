@@ -174,6 +174,12 @@ t_run "early run marks 2026.02.5 seen" 0 env BR_NOW=$((T_EPOCH + 1300)) "$CHECK"
 : >"$FAKE_GH/log"
 t_run "rejected push does not stop the run" 0 "$CHECK" 2026.02.5
 t_match "rejected push: issue" "$(cat "$FAKE_GH/log")" "title=upstream-rebase: 2026.02.5: push rejected"
+cp "$FAKE_GH/items.json" "$FAKE_GH/items.saved"
+jq '. + [{number: 400, title: "upstream-rebase: 2026.02.1: unaccepted branch state", state: "open", pull_request: null, body: ""}]' \
+	"$FAKE_GH/items.saved" >"$FAKE_GH/items.json"
+t_run "rejected push with a failing issue write stops the run" '!' env FAKE_GH_FAIL_ISSUES=1 "$CHECK" 2026.02.5
+t_match "failing issue write is reported" "$T_OUT" "cannot open issue: upstream-rebase: 2026.02.5: push rejected"
+cp "$FAKE_GH/items.saved" "$FAKE_GH/items.json"
 t_eq "rejected push: no transfer issue or pull request" "$(grep -c -E '^  title=upstream-rebase: 2026.02.5$|^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
 rm "$T_ROOT/origin.git/hooks/pre-receive"
 
