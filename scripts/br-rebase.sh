@@ -307,7 +307,13 @@ cmd_manifest() {
 
 # --- replay -------------------------------------------------------------------
 
-br_patch_id() { git show "$1" | git patch-id --stable | awk '{print $1}'; }
+br_patch_id() {
+	local diff pid
+	diff=$(git show "$1") || return 1
+	pid=$(git patch-id --stable <<<"$diff" | awk '{print $1}') || return 1
+	[[ -n $pid ]] || return 1
+	printf '%s\n' "$pid"
+}
 
 # True if superseded <stag> applies to target <tag>: <stag> is an ancestor
 # of <tag> (the YYYY.MM chain is linked by ancestry).
@@ -468,24 +474,28 @@ br_published() {
 	return 1
 }
 
+# Called as `manifest=$(br_build_manifest …) || …`, where bash ignores
+# errexit: every git call checks its status, so a failure never yields a
+# shorter manifest for an immutable tag.
 br_build_manifest() {
-	local tag=$1 tip=$2 draft=$3 c d pid subj kind sha old base i
+	local tag=$1 tip=$2 draft=$3 c d pid subj kind sha old base i merges
 	declare -A dpid=() dsubj=() match=() emitted=()
 	local dapplied=() commits=()
 	while read -r kind sha old; do
 		[[ $kind == applied ]] || continue
 		dapplied+=("$sha")
-		dpid[$sha]=$(br_patch_id "$sha")
-		dsubj[$sha]=$(git log -1 --format=%s "$sha")
+		dpid[$sha]=$(br_patch_id "$sha") || br_die "patch-id of $sha failed"
+		dsubj[$sha]=$(git log -1 --format=%s "$sha") || br_die "subject of $sha failed"
 	done <"$draft"
-	base=$(git rev-parse "refs/upstream-tags/$tag^{commit}")
+	base=$(git rev-parse "refs/upstream-tags/$tag^{commit}") || br_die "no upstream tag $tag"
 	git merge-base --is-ancestor "$base" "$tip" || br_die "$tip does not contain $tag"
 	# A merge commit may carry conflict resolutions that a manifest of
 	# non-merge commits would lose: the series must be linear.
-	[[ -z $(git rev-list --merges "$base..$tip") ]] ||
+	merges=$(git rev-list --merges "$base..$tip") || br_die "rev-list $base..$tip failed"
+	[[ -z $merges ]] ||
 		br_die "$tag..$tip has merge commits: the series must be linear (rebase-merge)"
 	local revs
-	revs=$(git rev-list --reverse --no-merges "$base..$tip")
+	revs=$(git rev-list --reverse --no-merges "$base..$tip") || br_die "rev-list $base..$tip failed"
 	[[ -z $revs ]] || mapfile -t commits <<<"$revs"
 	# Match each branch commit to a draft entry: same SHA, explicit
 	# "applied <new> <old>" (new is the commit), patch-id, then subject.
@@ -496,8 +506,8 @@ br_build_manifest() {
 			taken[$c]=1
 			continue
 		fi
-		pid=$(br_patch_id "$c")
-		subj=$(git log -1 --format=%s "$c")
+		pid=$(br_patch_id "$c") || br_die "patch-id of $c failed"
+		subj=$(git log -1 --format=%s "$c") || br_die "subject of $c failed"
 		for d in "${dapplied[@]}"; do
 			[[ -z ${taken[$d]:-} && ${dpid[$d]} == "$pid" ]] && match[$c]=$d && taken[$d]=1 && break
 		done

@@ -189,6 +189,15 @@ t_eq "rebase 2026.02.2: J1 upstream, J2 applied" "$(awk '{print $1}' br-out/2026
 
 # Manifest order follows the draft: upstream J1 stays before applied J2.
 git push -q origin "$(git rev-parse rebase/2026.02.2-jethome):refs/heads/2026.02.2-jethome"
+real_git=$(command -v git)
+mkdir -p "$T_ROOT/shim"
+# shellcheck disable=SC2016 # the shim expands "$@" itself
+printf '#!/bin/sh\ncase "$*" in *"rev-list --reverse"*) exit 128 ;; esac\nexec "%s" "$@"\n' "$real_git" >"$T_ROOT/shim/git"
+chmod +x "$T_ROOT/shim/git"
+before=$(git tag -l '2026.02.2-jethome-*' | wc -l | tr -d ' ')
+printf 'upstream %s\n' "$T_J1" >"$T_ROOT/upstream-only.draft"
+t_run "pin: a failing rev-list is fatal" 1 env PATH="$T_ROOT/shim:$PATH" "$BR" pin 2026.02.2 --draft "$T_ROOT/upstream-only.draft"
+t_eq "pin: no tag after a failing rev-list" "$(git tag -l '2026.02.2-jethome-*' | wc -l | tr -d ' ')" "$before"
 t_run "pin keeps the draft order" 0 "$BR" pin 2026.02.2 --draft br-out/2026.02.2/manifest.draft
 t_eq "pin: upstream entry before the applied one" "$("$BR" manifest "$(tail -n1 <<<"$T_OUT")" | awk '{print $1}' | tr '\n' ' ')" \
 	"upstream applied "
