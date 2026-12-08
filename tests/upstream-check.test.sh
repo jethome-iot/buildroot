@@ -125,7 +125,7 @@ cp "$FAKE_GH/items.saved" "$FAKE_GH/items.json"
 # --- an unlabelled open pull request from an interrupted run is reused ---------------
 
 jq 'map(select(.number != 105))' "$FAKE_GH/items.json" >"$FAKE_GH/items.new" && mv "$FAKE_GH/items.new" "$FAKE_GH/items.json"
-printf '[{"number": 205}]\n' >"$FAKE_GH/pulls-open.json"
+printf '[{"number": 204, "base": {"ref": "jethome"}}, {"number": 205, "base": {"ref": "2026.02.3-jethome"}}]\n' >"$FAKE_GH/pulls-open.json"
 : >"$FAKE_GH/log"
 t_run "rerun after an interrupted labelling" 0 "$CHECK" 2026.02.3
 t_eq "no second pull request" "$(grep -c '^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
@@ -206,5 +206,22 @@ t_run "early run marks 2026.08 seen" 0 env BR_NOW=$((T_EPOCH + 2000)) "$CHECK" 2
 : >"$FAKE_GH/log"
 t_run "transfer with a failing git diff" 0 env PATH="$T_ROOT/shim:$PATH" "$CHECK" 2026.08
 t_match "failing git diff: failure status" "$(cat "$FAKE_GH/log")" "statuses/[0-9a-f]{40}"$'\n'"  state=failure"
+
+# --- a transient upstream failure is retried, not reported --------------------------
+
+git -C "$up" switch -q 2026.02.x
+t_write "$up" README "fix 12"
+t_commit "$up" "Fix twelve" $((T_EPOCH + 30)) -a
+t_tag "$up" 2026.02.12 "$T_KEY1" $((T_EPOCH + 35))
+mkdir -p "$T_ROOT/shim2"
+# shellcheck disable=SC2016 # the shim expands "$@" itself
+printf '#!/bin/sh\ncase "$*" in *ls-remote*refs/tags/2026.02.12*) exit 128 ;; esac\nexec "%s" "$@"\n' "$real_git" >"$T_ROOT/shim2/git"
+chmod +x "$T_ROOT/shim2/git"
+: >"$FAKE_GH/log"
+t_run "run with a transient upstream failure" 0 env PATH="$T_ROOT/shim2:$PATH" "$CHECK"
+t_eq "transient failure: no issue" "$(grep -c 'upstream-rebase: 2026.02.12' "$FAKE_GH/log" || true)" "0"
+t_eq "transient failure: no mark yet" "$(origin tag -l 'upstream-seen/2026.02.12' | wc -l | tr -d ' ')" "0"
+t_run "next run marks the tag" 0 "$CHECK"
+t_eq "next run: mark set" "$(origin tag -l 'upstream-seen/2026.02.12' | wc -l | tr -d ' ')" "1"
 
 t_done

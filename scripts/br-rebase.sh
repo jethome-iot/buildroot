@@ -45,6 +45,17 @@ PIN_RE='^([0-9]{4}\.[0-9]{2}(\.[0-9]+)?)-jethome-([1-9][0-9]*)$'
 
 br_now() { printf '%s\n' "${BR_NOW:-$(date +%s)}"; }
 
+# br_net <command...>: run a command that talks to a remote; a failure is
+# transient (network, server) and exits with status 3, so callers retry it
+# later instead of reporting the tag as broken.
+BR_EXIT_TRANSIENT=3
+br_net() {
+	"$@" || {
+		br_log "transient failure: $*"
+		exit "$BR_EXIT_TRANSIENT"
+	}
+}
+
 br_min_age_days() { br_conf "$BR_CONF" min_age_days || printf '7\n'; }
 
 # --- upstream tag verification ---------------------------------------------
@@ -103,9 +114,11 @@ br_keyring() {
 br_fetch_upstream_tag() {
 	local tag=$1 oid fetched name ttype
 	br_is_final_tag "$tag" || br_die "$tag is not a final release tag"
-	oid=$(git ls-remote "$BR_UPSTREAM" "refs/tags/$tag" | awk '{print $1}')
+	local refs
+	refs=$(br_net git ls-remote "$BR_UPSTREAM" "refs/tags/$tag")
+	oid=$(awk '{print $1}' <<<"$refs")
 	[[ -n $oid ]] || br_die "$tag: no refs/tags/$tag in $BR_UPSTREAM"
-	git fetch --quiet --no-tags "$BR_UPSTREAM" "+refs/tags/$tag:refs/upstream-tags/$tag"
+	br_net git fetch --quiet --no-tags "$BR_UPSTREAM" "+refs/tags/$tag:refs/upstream-tags/$tag"
 	fetched=$(git rev-parse "refs/upstream-tags/$tag")
 	[[ $fetched == "$oid" ]] || br_die "$tag: fetched $fetched, ls-remote $oid"
 	ttype=$(git cat-file -t "$fetched")
@@ -128,9 +141,9 @@ br_existing() {
 # nothing if there is no such tag; fails if it marks another commit.
 br_seen_epoch() {
 	local tag=$1 seen
-	seen=$(git ls-remote --tags "$BR_ORIGIN" "refs/tags/upstream-seen/$tag")
+	seen=$(br_net git ls-remote --tags "$BR_ORIGIN" "refs/tags/upstream-seen/$tag")
 	[[ -n $seen ]] || return 0
-	git fetch --quiet --no-tags "$BR_ORIGIN" "+refs/tags/upstream-seen/$tag:refs/br/seen/$tag"
+	br_net git fetch --quiet --no-tags "$BR_ORIGIN" "+refs/tags/upstream-seen/$tag:refs/br/seen/$tag"
 	[[ $(git cat-file -t "refs/br/seen/$tag") == tag ]] || br_die "upstream-seen/$tag is not an annotated tag"
 	[[ $(git rev-parse "refs/br/seen/$tag^{commit}") == "$(git rev-parse "refs/upstream-tags/$tag^{commit}")" ]] ||
 		br_die "upstream-seen/$tag marks another commit than upstream $tag"
@@ -154,7 +167,7 @@ cmd_mark_seen() {
 First seen by the fork: upstream $tag $(git rev-parse "refs/upstream-tags/$tag")" \
 		"upstream-seen/$tag" "refs/upstream-tags/$tag^{commit}" >/dev/null
 	if ((push)); then
-		git push --quiet "$BR_ORIGIN" "refs/tags/upstream-seen/$tag"
+		br_net git push --quiet "$BR_ORIGIN" "refs/tags/upstream-seen/$tag"
 	fi
 	br_log "$tag: marked seen"
 }

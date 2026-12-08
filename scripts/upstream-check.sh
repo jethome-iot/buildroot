@@ -283,7 +283,11 @@ mark_new_tags() {
 			continue
 		fi
 		err=$(mktemp)
-		if ! "$BR" mark-seen "$tag" 2>"$err"; then
+		local rc=0
+		"$BR" mark-seen "$tag" 2>"$err" || rc=$?
+		if ((rc == 3)); then
+			br_log "$tag: transient failure while marking, retried next run: $(cat "$err")"
+		elif ((rc != 0)); then
 			open_issue "upstream-rebase: $tag: tag verification failed" \
 				"$(printf 'Upstream tag `%s` failed verification (ref, object, name):\n\n```\n%s\n```' "$tag" "$(cat "$err")")" \
 				"$LABEL,security"
@@ -379,7 +383,13 @@ transfer() {
 	local tag=$1 verify sig existing status out src tdate labels warn check crc=0 head old body
 	out=$PWD/br-out/$tag
 	mkdir -p "$PWD/br-out"
-	if ! verify=$("$BR" verify-tag "$tag" 2>"$out.err"); then
+	local vrc=0
+	verify=$("$BR" verify-tag "$tag" 2>"$out.err") || vrc=$?
+	if ((vrc == 3)); then
+		br_log "$tag: transient failure while verifying, retried next run: $(cat "$out.err")"
+		return 0
+	fi
+	if ((vrc != 0)); then
 		open_issue "upstream-rebase: $tag: tag verification failed" \
 			"$(printf 'Upstream tag `%s` failed verification (ref, object, name, age):\n\n```\n%s\n```' "$tag" "$(cat "$out.err")")" \
 			"$LABEL,security"
@@ -436,7 +446,8 @@ transfer() {
 			"$body" "$( ((crc == 0)) && echo ok || echo failed)" "$check" "$tag" "$MARK_BEGIN" "$(cat "$out/manifest.draft")" "$MARK_END")
 		# A rerun after an interrupted run reuses the open pull request and
 		# replaces its body: the branch was rebuilt, maybe from a newer source.
-		pr=$(gh_read "repos/$GH_REPO/pulls?state=open&head=${GH_REPO%%/*}:rebase/$tag-jethome" | jq -r '.[0].number // empty')
+		pr=$(gh_read "repos/$GH_REPO/pulls?state=open&head=${GH_REPO%%/*}:rebase/$tag-jethome" |
+			jq -r --arg b "$tag-jethome" '[.[] | select(.base.ref == $b)][0].number // empty')
 		if [[ -n $pr ]]; then
 			gh_write "repos/$GH_REPO/pulls/$pr" -X PATCH -f title="upstream-rebase: $tag" -f body="$prbody" >/dev/null
 		else
