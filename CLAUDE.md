@@ -74,8 +74,8 @@ and the tag.
   after their tag date, whatever their signature. Every other tag is new: it is taken no earlier
   than 7 days after both its tag date and its first-seen mark `upstream-seen/<tag>`, and its
   signature is checked against `keys/`; with a rejected signature it goes to a pull request or
-  issue with the `security` label, without running upstream code. The 7-day gate is bypassed only for a
-  named CVE, with the reason in the commit.
+  issue with the `security` label, without running upstream code. The 7-day gate is bypassed only
+  for a named CVE, with the reason in the commit.
 - **Secrets** never reach the repository, plans, CI logs or chat; only the environment and GitHub
   secrets.
 - **Self-hosted runners and fork pull requests.** Workflows of a fork pull request come from the
