@@ -1,47 +1,86 @@
 # DEVHISTORY
 
-Гипотезы, решения и то, что не вышло, — по датам.
+Hypotheses, decisions and what did not work — by date.
 
-## 2026-12-06 — план 0001, сопровождение форка
+## 2026-12-06 — plan 0001, fork maintenance
 
-- Исходная постановка считала 2026.02 LTS. Upstream `docs/manual/release-engineering.adoc`: LTS —
-  только 2025.02, 2027.02, 2029.02; 2026.02 закрыта на `2026.02.3`. Владелец выбрал
-  `2026.02.3-jethome` сейчас и переход на LTS 2027.02.
-- Серия JetHome на `2026.02.x-jethome` — два коммита (amlogic-boot-fip `42d37212`, dbus-python
-  1.3.2). Пробный перенос `git replay --ref-action=print`: на `2026.02.3` и `2025.02.20` — чисто, на
-  `2026.08.2` fip отпадает пустым, на `2026.11` конфликт dbus-python (в upstream 1.5.0).
-- Сначала предлагалось не переписывать опубликованные ветки и закрыть `*-jethome` ruleset'ом.
-  Владелец отклонил: форк ведётся ребейзом, force-push нужен часто. Закреплённые потребителями
-  коммиты сохраняют неподвижные теги `<тег>-jethome-<N>`.
-- Бот переносит всё: новые `YYYY.MM` и bugfix-релизы всех живых линий, через 7 дней после тега, с
-  проверкой подписи тега.
-- `buildroot-recovery-build` (upstream-сабмодуль на `2026.08.1`) переводится сразу на
+- The original problem statement considered 2026.02 an LTS. Upstream
+  `docs/manual/release-engineering.adoc`: LTS — only 2025.02, 2027.02, 2029.02; 2026.02 is closed
+  at `2026.02.3`. The owner chose `2026.02.3-jethome` now and the move to LTS 2027.02.
+- The JetHome series on `2026.02.x-jethome` is two commits (amlogic-boot-fip `42d37212`,
+  dbus-python 1.3.2). Trial transfer with `git replay --ref-action=print`: onto `2026.02.3` and
+  `2025.02.20` — clean, onto `2026.08.2` fip drops out as empty, onto `2026.11` a dbus-python
+  conflict (1.5.0 in upstream).
+- At first the proposal was not to rewrite published branches and to close `*-jethome` with a
+  ruleset. The owner rejected it: the fork is maintained by rebasing, force-push is needed often.
+  The commits pinned by consumers are preserved by the immutable tags `<tag>-jethome-<N>`.
+- The bot transfers everything: new `YYYY.MM` and bugfix releases of all live lines, 7 days after
+  the tag, with a check of the tag signature.
+- `buildroot-recovery-build` (upstream submodule at `2026.08.1`) is switched directly to
   `2026.08.2-jethome`.
-- Ревью Codex плана: источник серии — только принятые теги `<тег>-jethome-<N>` (ветка до слияния
-  PR стоит на upstream-теге без серии); пустая серия идёт через issue (PR без коммитов GitHub не
-  создаёт); теги ставит сверка в каждом прогоне (обработчика слияния нет); проверки результата —
-  статусом коммита из того же прогона. `pull_request` в PR переноса не годится: workflow берутся
-  из дерева Buildroot.
-- Ревью Codex, круг 3: перенос в другую линию по наибольшему тегу терял патчи, отброшенные в
-  источнике как «уже в upstream» (fip для `2025.02.20` из `2026.08.2-jethome`). Родство тегов не
-  помогает: bugfix-теги не предки следующих `YYYY.MM`. Решение — манифест полной логической
-  серии в сообщении тега `<тег>-jethome-<N>`; «уже в upstream» решается для каждой цели заново.
-- Ревью Codex, круг 4: rebase-merge GitHub меняет SHA, поэтому манифест тега строится по
-  фактически слитым коммитам, а описание PR служит только черновиком.
-- Ревью Codex, круг 5: условие в `ci.yml` не защищает self-hosted runner'ы от fork-PR — YAML
-  берётся из PR. Защита — политика одобрения `all_external_contributors` (уже включена) и
-  правило одобрять запуск только после чтения `.github/` и `scripts/`.
-- Ревью Codex, круг 6: ручная правка, меняющая и содержимое, и тему патча, ломала сопоставление
-  в `pin`; добавлен явный черновик `pin --draft`.
-- Ревью Copilot, второй проход: `git verify-tag` берёт связку GPG окружения — проверка идёт во
-  временном `GNUPGHOME` с ключами из `keys/` и сверкой отпечатка `VALIDSIG` со списком;
-  неподвижность тегов `<тег>-jethome-<N>` держит `pin` (свободный `N`, push без `--force`, без
-  удалений), ruleset на теги владелец не выбрал.
-- Ревью Codex, круг 9: `VALIDSIG` бывает и при просроченном или отозванном ключе — тег
-  принимается только при коде 0, `GOODSIG` и без `BADSIG`/`ERRSIG`/`EXPSIG`/`EXPKEYSIG`/`REVKEYSIG`.
-- Ревью Copilot, третий проход: тег берётся только из upstream по точному ref и OID (имя из
-  `workflow_dispatch` иначе подменяемо); сверка ставит тег только вершине, равной
-  `merge_commit_sha` слитого PR переноса или принятой пустой серии — прямой push без `pin` даёт
-  issue, а не принятое состояние.
-- Ревью Codex, круг 11: сверка не открывает issue на ветку, стоящую на голом upstream-теге, —
-  это незавершённый перенос бота, его доделывает шаг 2.
+- Codex review of the plan: the series source is only the accepted tags `<tag>-jethome-<N>`
+  (before the PR merge the branch sits on the upstream tag without the series); an empty series
+  goes through an issue (GitHub does not create a PR without commits); tags are set by the
+  reconciliation in each run (there is no merge handler); result checks — as a commit status from
+  the same run. `pull_request` in the transfer PR does not work: the workflows are taken from the
+  Buildroot tree.
+- Codex review, round 3: a transfer to another line by the largest tag lost patches dropped in the
+  source as "already in upstream" (fip for `2025.02.20` from `2026.08.2-jethome`). Tag ancestry
+  does not help: bugfix tags are not ancestors of the following `YYYY.MM`. Solution — a manifest
+  of the full logical series in the message of the tag `<tag>-jethome-<N>`; "already in upstream"
+  is decided anew for each target.
+- Codex review, round 4: GitHub rebase-merge changes the SHAs, so the tag manifest is built from
+  the actually merged commits, and the PR description serves only as a draft.
+- Codex review, round 5: the condition in `ci.yml` does not protect self-hosted runners from fork
+  PRs — the YAML is taken from the PR. The protection is the approval policy
+  `all_external_contributors` (already enabled) and the rule to approve a run only after reading
+  `.github/` and `scripts/`.
+- Codex review, round 6: a manual edit that changes both the content and the subject of a patch
+  broke the matching in `pin`; an explicit draft `pin --draft` was added.
+- Copilot review, second pass: `git verify-tag` uses the GPG keyring of the environment — the
+  check runs in a temporary `GNUPGHOME` with the keys from `keys/` and a check of the `VALIDSIG`
+  fingerprint against the list; the immutability of the `<tag>-jethome-<N>` tags is kept by `pin`
+  (a free `N`, push without `--force`, no deletions), the owner did not choose a ruleset on tags.
+- Codex review, round 9: `VALIDSIG` also appears with an expired or revoked key — the tag is
+  accepted only with exit code 0, `GOODSIG` and without
+  `BADSIG`/`ERRSIG`/`EXPSIG`/`EXPKEYSIG`/`REVKEYSIG`.
+- Copilot review, third pass: the tag is taken only from upstream by the exact ref and OID
+  (otherwise the name from `workflow_dispatch` can be spoofed); the reconciliation sets a tag only
+  on a tip equal to the `merge_commit_sha` of a merged transfer PR or to an accepted empty series
+  — a direct push without `pin` gives an issue, not an accepted state.
+- Codex review, round 11: the reconciliation does not open an issue for a branch sitting on a bare
+  upstream tag — that is an unfinished bot transfer, and step 2 completes it.
+
+## 2026-12-06 — transfer tooling
+
+- Peter Korsgaard's key for `YYYY.MM` (`F0A589A5…ED04E0FBE016E856`) on keyserver.ubuntu.com and
+  pgp.surfnet.nl expired on 2024-05-20, and keys.openpgp.org and WKD have no fresh copy; the tags
+  `2025.02`…`2026.11` are signed with it, gpg gives `EXPKEYSIG`. The 2026.11 tarball is signed
+  with his DSA key `AB07D806…B025BA8B59C36319`, which has no expiry. No reports of this were found
+  online. An `allow-expired` flag was proposed — the owner rejected it: existing tags are accepted
+  as is, a new tag with a bad signature goes into a PR or issue with the `security` label.
+- `git verify-tag` returns 0 even with `EXPKEYSIG`: the signature is decided by parsing the GnuPG
+  statuses.
+- `2025.05.4` and `2025.08.4` in upstream are lightweight tags; the bot rejects such tags (issue).
+- Transfer — `git cherry-pick` in a temporary worktree: git 2.43 of Ubuntu 24.04 has no
+  `git replay`, and the tests also run in a `ubuntu:24.04` container.
+- The candidate date comes from the tag object, so the bot does a full fetch of upstream tags.
+- Copilot review of PR #3: an "existing tag" was determined by the tag date, which is set by the
+  tag author — replaced with the `existing_tags` list with tag object OIDs; a lightweight tag
+  `<tag>-jethome-<N>` does not serve as a source (it has no manifest).
+- Copilot review of PR #3: `env -i` does not isolate `utils/check-package` — a process of the same
+  user reads the parent's `GH_TOKEN` via `/proc`. Options: remove the linter, a separate job
+  without a token, accept the risk. The owner on 2026-12-07: keep it and record the risk (plan,
+  decision 6.9).
+- Copilot review of PR #3: the tag date is set by its author, and a backdated signed tag passed
+  the 7-day age gate immediately. The gate is also counted from the `upstream-seen/<tag>` mark,
+  which the bot sets in the fork with its own date on first seeing the tag; tags from
+  `existing_tags` — by the tag date.
+- Copilot review of PR #3: selection by `min_tag_date` relied on the tag date — a backdated tag
+  silently fell out of the window; replaced with the `known-tags` snapshot (all final upstream
+  tags as of 2026-12-06) and `extra_tags`. The number `<N>` of the tag `<tag>-jethome-<N>` has no
+  leading zero: bash reads `08` as an octal number.
+- The repository is public, yet the language rule was copied from a private repository: documents,
+  pull request descriptions, review replies and the bot's texts were in Russian. Owner decision of
+  2026-12-07: everything in the repository is in English; the Russian review replies were
+  deleted, the documents, descriptions and bot texts translated.

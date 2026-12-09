@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Stand-in for gh in tests: `gh api [--paginate] <path> [-f k=v ...]`.
+# Reads answers from $FAKE_GH, appends writes to $FAKE_GH/log. With
+# FAKE_GH_FAIL_ISSUES=1, creating an issue fails.
+set -euo pipefail
+[[ $1 == api ]] || { echo "fake gh: only api" >&2; exit 2; }
+shift
+[[ ${1:-} == --paginate ]] && shift
+path=$1
+shift
+if (($#)); then
+	if [[ ${FAKE_GH_FAIL_ISSUES:-} == 1 && $path == */issues ]]; then
+		echo "fake gh: issue creation failed" >&2
+		exit 1
+	fi
+	n=$(($(wc -l <"$FAKE_GH/log" 2>/dev/null || echo 0) + 101))
+	method=POST
+	fields=()
+	while (($#)); do
+		case $1 in
+		-X) method=$2 ;;
+		-f) fields+=("${2%%$'\n'*}") ;;
+		esac
+		shift 2
+	done
+	{
+		printf '%s %s\n' "$method" "$path"
+		for f in "${fields[@]}"; do printf '  %s\n' "$f"; done
+	} >>"$FAKE_GH/log"
+	printf '{"number": %d}\n' "$n"
+	exit 0
+fi
+case $path in
+*/labels\?*) printf '[{"name":"upstream-rebase"},{"name":"security"}]\n' ;;
+*/issues\?*) cat "$FAKE_GH/items.json" 2>/dev/null || printf '[]\n' ;;
+*/pulls\?*) cat "$FAKE_GH/pulls-open.json" 2>/dev/null || printf '[]\n' ;;
+*/pulls/*) cat "$FAKE_GH/pull-${path##*/}.json" ;;
+*) echo "fake gh: no answer for $path" >&2; exit 2 ;;
+esac

@@ -1,0 +1,46 @@
+# Upstream check: reconcile <tag>-jethome-<N> tags and transfer the JetHome
+# series onto new upstream tags. Plan: docs/plans/0001-fork-maintenance.md.
+# Manual runs only for now: the daily schedule is enabled by a separate pull
+# request after the first manual transfer (plan §5, step 5).
+name: upstream-check
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream tag to transfer (empty for every candidate)
+        required: false
+        default: ''
+      dry_run:
+        description: No push and no GitHub writes
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  statuses: write
+
+concurrency:
+  group: upstream-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ${{ fromJSON(vars.RUNNER_DEFAULT || '["self-hosted","ubuntu-latest"]') }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: jethome
+          path: tools
+          persist-credentials: false
+      - name: Upstream check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BR_WORK: ${{ runner.temp }}/br-work
+          BR_DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          BR_TAG: ${{ inputs.tag }}
+        run: tools/scripts/upstream-check.sh ${BR_TAG:+"$BR_TAG"}
