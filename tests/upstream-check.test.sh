@@ -230,4 +230,21 @@ t_eq "transient failure: no mark yet" "$(origin tag -l 'upstream-seen/2026.02.12
 t_run "next run marks the tag" 0 "$CHECK"
 t_eq "next run: mark set" "$(origin tag -l 'upstream-seen/2026.02.12' | wc -l | tr -d ' ')" "1"
 
+# --- a manual run redoes a transfer that has only an open pull request ---------------
+
+cp "$FAKE_GH/items.json" "$FAKE_GH/items.saved"
+jq 'map(select(.title | startswith("upstream-rebase: 2026.02.3") | not))
+	+ [{number: 500, title: "upstream-rebase: 2026.02.3", state: "open", pull_request: {}, body: ""}]' \
+	"$FAKE_GH/items.saved" >"$FAKE_GH/items.json"
+printf '[{"number": 500, "base": {"ref": "2026.02.3-jethome"}}]\n' >"$FAKE_GH/pulls-open.json"
+: >"$FAKE_GH/log"
+t_run "daily run leaves an open transfer alone" 0 "$CHECK"
+t_eq "daily run: not a candidate" "$(grep -c 'candidate: 2026.02.3' <<<"$T_OUT" || true)" "0"
+t_eq "daily run: open transfer not refreshed" "$(grep -c '^PATCH repos/jethome-iot/buildroot/pulls/500$' "$FAKE_GH/log" || true)" "0"
+: >"$FAKE_GH/log"
+t_run "manual run for the tag of an open transfer" 0 "$CHECK" 2026.02.3
+t_match "manual run: the tag is a candidate again" "$T_OUT" "candidate: 2026.02.3"
+cp "$FAKE_GH/items.saved" "$FAKE_GH/items.json"
+rm "$FAKE_GH/pulls-open.json"
+
 t_done

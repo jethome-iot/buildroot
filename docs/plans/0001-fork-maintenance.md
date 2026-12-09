@@ -227,8 +227,11 @@ The `.github/workflows/upstream-check.yml` workflow on the `jethome` branch:
      `<tag>-jethome` and `rebase/<tag>-jethome` branches do not exclude a candidate: a run cut off
      after the push and before the PR or issue is repeated by the next run.
      A rejected transfer (PR closed without merge, issue closed as not planned) is not taken
-     again. Line liveness is not checked separately: upstream publishes bugfix releases only for
-     supported lines. The tracked tags are the final tags absent from the `known-tags` snapshot
+     again. A manual run (`workflow_dispatch` with a tag) for a tag whose only items are open
+     transfer pull requests redoes the transfer and refreshes the pull request — for example after
+     fixing the runner setup of check-package. Line liveness is not checked separately: upstream
+     publishes bugfix releases only for supported lines. The tracked tags are the final tags
+     absent from the `known-tags` snapshot
      (all final upstream tags as of 2026-12-06) and the tags from `extra_tags`: without the
      snapshot the bot would transfer the entire tag history. The tag date does not work for
      selection — it is set by the tag author, and a backdated tag would fall out of the window. A

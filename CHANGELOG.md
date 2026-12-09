@@ -23,3 +23,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `upstream-check` installs `python3-flake8` and `python3-magic`: upstream `utils/check-package`
   failed on the self-hosted runner with `ModuleNotFoundError: flake8`.
+- `check-package` runs with `/usr/bin` first in `PATH`, the interpreter whose Debian packages the
+  workflow installs.
+
+### Changed
+
+- A manual `upstream-check` run for a tag with only open transfer pull requests redoes the
+  transfer and refreshes the pull request and its check-package status.
