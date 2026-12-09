@@ -230,4 +230,27 @@ t_eq "transient failure: no mark yet" "$(origin tag -l 'upstream-seen/2026.02.12
 t_run "next run marks the tag" 0 "$CHECK"
 t_eq "next run: mark set" "$(origin tag -l 'upstream-seen/2026.02.12' | wc -l | tr -d ' ')" "1"
 
+# --- a manual run redoes a transfer that has only an open pull request ---------------
+
+# 2026.08 was transferred above (failing git diff): its pull request is open now.
+cp "$FAKE_GH/items.json" "$FAKE_GH/items.saved"
+jq 'map(select(.title | startswith("upstream-rebase: 2026.08") | not))
+	+ [{number: 500, title: "upstream-rebase: 2026.08", state: "open", pull_request: {}, body: ""}]' \
+	"$FAKE_GH/items.saved" >"$FAKE_GH/items.json"
+printf '[{"number": 500, "base": {"ref": "2026.08-jethome"}}]\n' >"$FAKE_GH/pulls-open.json"
+: >"$FAKE_GH/log"
+t_run "daily run leaves an open transfer alone" 0 "$CHECK"
+t_eq "daily run: not a candidate" "$(grep -c 'candidate: 2026.08$' <<<"$T_OUT" || true)" "0"
+t_eq "daily run: open transfer not refreshed" "$(grep -c '^PATCH repos/jethome-iot/buildroot/pulls/500$' "$FAKE_GH/log" || true)" "0"
+: >"$FAKE_GH/log"
+t_run "manual run for the tag of an open transfer" 0 "$CHECK" 2026.08
+log=$(cat "$FAKE_GH/log")
+t_match "manual run: new check-package status" "$log" \
+	"POST repos/jethome-iot/buildroot/statuses/[0-9a-f]{40}"$'\n'"  state=success"$'\n'"  context=check-package"
+t_match "manual run: transfer pull request refreshed" "$log" \
+	$'PATCH repos/jethome-iot/buildroot/pulls/500\n  title=upstream-rebase: 2026.08\n  body=Transfer of the JetHome series onto upstream tag `2026.08`'
+t_eq "manual run: no new pull request" "$(grep -c '^POST .*/pulls$' "$FAKE_GH/log" || true)" "0"
+cp "$FAKE_GH/items.saved" "$FAKE_GH/items.json"
+rm "$FAKE_GH/pulls-open.json"
+
 t_done

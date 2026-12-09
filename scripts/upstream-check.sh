@@ -300,8 +300,18 @@ mark_new_tags() {
 	fetch_seen
 }
 
+# True if the only items of <tag> are open transfer pull requests: a manual
+# run for <tag> may redo the transfer and refresh them (new branch, status
+# and description).
+open_transfer_only() {
+	local tag=$1 items
+	items=$(items_for "$tag")
+	[[ -n $items ]] || return 1
+	jq -se --arg t "upstream-rebase: $tag" 'all(.pr and .state == "open" and .title == $t)' <<<"$items" >/dev/null
+}
+
 candidates() {
-	local now age_days tag tdate list seen
+	local only=${1:-} now age_days tag tdate list seen
 	age_days=$(br_conf "$BR_CONF" min_age_days || printf '7')
 	now=${BR_NOW:-$(date +%s)}
 	list=$(tracked_tags)
@@ -314,7 +324,10 @@ candidates() {
 			((now - seen >= age_days * 86400)) || continue
 		fi
 		[[ -z $(remote_pins_of "$tag") ]] || continue
-		[[ -z $(items_for "$tag") ]] || continue
+		if [[ -n $(items_for "$tag") ]]; then
+			[[ $tag == "$only" ]] || continue
+			open_transfer_only "$tag" || continue
+		fi
 		printf '%s\n' "$tag"
 	done <<<"$list"
 }
@@ -324,6 +337,9 @@ candidates() {
 # Run upstream utils/check-package on every file the series changes; it
 # picks a checker by file name and skips the rest. Upstream code runs with
 # an empty environment: GH_TOKEN and the runner variables are not passed.
+# /usr/bin comes first in PATH: check-package starts with
+# `#!/usr/bin/env python3`, and its modules come from Debian packages of
+# the system interpreter (upstream-check.yml installs them).
 # Called as `check=$(check_package …) || crc=$?`, where bash ignores
 # errexit: every failure is checked explicitly and returned.
 check_package() {
@@ -344,7 +360,7 @@ check_package() {
 	if ((${#files[@]} == 0)); then
 		out="no changed files"
 	else
-		out=$(cd "$wt" && env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$wt" LANG=C.UTF-8 \
+		out=$(cd "$wt" && env -i PATH=/usr/bin:/bin:/usr/local/bin HOME="$wt" LANG=C.UTF-8 \
 			./utils/check-package "${files[@]}" 2>&1) || rc=$?
 	fi
 	git worktree remove --force "$wt"
@@ -478,7 +494,7 @@ main() {
 	load_items
 	mark_new_tags
 	load_items
-	list=$(candidates)
+	list=$(candidates "$only")
 	while read -r tag; do
 		[[ -n $tag ]] || continue
 		[[ -z $only || $tag == "$only" ]] || continue
