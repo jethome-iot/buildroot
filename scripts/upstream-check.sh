@@ -324,6 +324,9 @@ candidates() {
 # Run upstream utils/check-package on every file the series changes; it
 # picks a checker by file name and skips the rest. Upstream code runs with
 # an empty environment: GH_TOKEN and the runner variables are not passed.
+# /usr/bin comes first in PATH: check-package starts with
+# `#!/usr/bin/env python3`, and its modules come from Debian packages of
+# the system interpreter (upstream-check.yml installs them).
 # Called as `check=$(check_package …) || crc=$?`, where bash ignores
 # errexit: every failure is checked explicitly and returned.
 check_package() {
@@ -344,7 +347,7 @@ check_package() {
 	if ((${#files[@]} == 0)); then
 		out="no changed files"
 	else
-		out=$(cd "$wt" && env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$wt" LANG=C.UTF-8 \
+		out=$(cd "$wt" && env -i PATH=/usr/bin:/bin:/usr/local/bin HOME="$wt" LANG=C.UTF-8 \
 			./utils/check-package "${files[@]}" 2>&1) || rc=$?
 	fi
 	git worktree remove --force "$wt"
