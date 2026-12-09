@@ -18,3 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and transfer of the series onto new upstream tags with a pull request or an issue.
 - `tracking.conf`, `known-tags`, `keys/` (keys of Arnout Vandecappelle and Peter Korsgaard), CI
   `ci.yml` with `make check`, tests on a fixture.
+
+### Fixed
+
+- `upstream-check` installs `python3-flake8` and `python3-magic`: upstream `utils/check-package`
+  failed on the self-hosted runner with `ModuleNotFoundError: flake8`.

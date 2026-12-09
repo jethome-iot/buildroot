@@ -84,3 +84,11 @@ Hypotheses, decisions and what did not work — by date.
   pull request descriptions, review replies and the bot's texts were in Russian. Owner decision of
   2026-12-07: everything in the repository is in English; the Russian review replies were
   deleted, the documents, descriptions and bot texts translated.
+
+## 2026-12-09 — first transfer
+
+- First live run of `upstream-check` on `2026.02.3` (dry run, then real): clean transfer of both
+  JetHome commits from the bootstrap branch, good tag signature, branch pushes accepted with
+  `GITHUB_TOKEN`; transfer pull request #4. `utils/check-package` failed: the runner lacks the
+  Python modules `flake8` and `magic`, which upstream's CI image installs as `python3-flake8` and
+  `python3-magic`; the workflow now installs them.
